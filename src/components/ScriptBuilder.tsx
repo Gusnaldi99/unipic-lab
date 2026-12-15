@@ -27,6 +27,10 @@ import {
   Target,
   Activity,
   RotateCcw,
+  Printer,
+  KeyRound,
+  FolderCheck,
+  ExternalLink,
 } from 'lucide-react';
 import {
   HOOK_CATEGORIES,
@@ -188,16 +192,22 @@ const MultipleChoiceSelector: React.FC<MultipleChoiceSelectorProps> = ({
 interface ScriptBuilderProps {
   currentBrand: BrandProfile;
   brands: BrandProfile[];
+  savedCards?: ContentCardItem[];
   onSelectBrand?: (brandId: string) => void;
   onCreateCard?: (newCard: ContentCardItem) => void;
+  onOpenCardDetail?: (card: ContentCardItem) => void;
   onNavigateToCalendar?: () => void;
 }
+
+const FREE_KEY_STORAGE = 'unipic_gemini_free_key_v1';
 
 export const ScriptBuilder: React.FC<ScriptBuilderProps> = ({
   currentBrand,
   brands,
+  savedCards = [],
   onSelectBrand,
   onCreateCard,
+  onOpenCardDetail,
   onNavigateToCalendar,
 }) => {
   // Navigation State
@@ -211,7 +221,23 @@ export const ScriptBuilder: React.FC<ScriptBuilderProps> = ({
   const [copiedScript, setCopiedScript] = useState<boolean>(false);
   const [copiedTable, setCopiedTable] = useState<boolean>(false);
   const [copiedPrompt, setCopiedPrompt] = useState<boolean>(false);
+  const [copiedFullSop, setCopiedFullSop] = useState<boolean>(false);
+  const [copiedCaptionKey, setCopiedCaptionKey] = useState<string>('');
+  const [copiedSavedCardId, setCopiedSavedCardId] = useState<string>('');
   const [saveSuccessMsg, setSaveSuccessMsg] = useState<string>('');
+  const [saveErrorMsg, setSaveErrorMsg] = useState<string>('');
+
+  const [outputSourceMode, setOutputSourceMode] = useState<'local' | 'ai'>('local');
+  const [activeSopSectionFilter, setActiveSopSectionFilter] = useState<number>(0);
+  const [serverHasGeminiKey, setServerHasGeminiKey] = useState<boolean>(false);
+  const [localGeminiKey, setLocalGeminiKey] = useState<string>('');
+  const [draftKeyInput, setDraftKeyInput] = useState<string>('');
+  const [showKeyDrawer, setShowKeyDrawer] = useState<boolean>(false);
+  const [keySavedNotice, setKeySavedNotice] = useState<string>('');
+  const [aiLoading, setAiLoading] = useState<boolean>(false);
+  const [aiError, setAiError] = useState<string>('');
+  const [aiGeneratedOutput, setAiGeneratedOutput] = useState<string>('');
+  const [aiUsedModel, setAiUsedModel] = useState<string>('');
 
   // Brand Context Discovery
   const activeBrandProfile: BrandSopProfile | undefined = useMemo(() => {
@@ -285,6 +311,27 @@ export const ScriptBuilder: React.FC<ScriptBuilderProps> = ({
       }
     }
   }, [activeBrandProfile]);
+
+  useEffect(() => {
+    try {
+      const storedKey = localStorage.getItem(FREE_KEY_STORAGE) || '';
+      if (storedKey) {
+        setLocalGeminiKey(storedKey);
+        setDraftKeyInput(storedKey);
+      }
+    } catch {
+      // Abaikan jika browser membatasi akses localStorage.
+    }
+
+    fetch('/api/generate-script')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data && typeof data.configured === 'boolean') {
+          setServerHasGeminiKey(data.configured);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   // Hook meta info
   const activeHookMeta = useMemo(() => {
@@ -545,11 +592,417 @@ ${FULL_SOP_DOCUMENT_TEXT}
 `;
   };
 
+  // Rakit 7 Bagian Output SOP secara lokal dari form dan profil klien agar langsung tampil tanpa butuh API key.
+  const sopSevenParts = useMemo(() => {
+    const brandName = currentBrand?.name || activeBrandProfile?.brandName || 'Klien Aktif';
+    const handle = activeBrandProfile?.handle || currentBrand?.socialUrl || '@akunbrand';
+    const audienceText = targetAudience || activeBrandProfile?.targetAudience || 'Audiens sasaran brand';
+    const topicText = title.trim() || brandChoices.titles[0] || 'Topik Konten Utama';
+    const pillarText = pillar || activeBrandProfile?.pillars[0] || 'Edukasi';
+    const keywordText = targetKeyword.trim() || brandChoices.keywords[0] || pillarText.toLowerCase();
+
+    const hookA = hookPrimary.trim() || hookPrimaryChoices[0] || activeHookMeta.examples[0];
+    const fallbackB = hookPrimaryChoices.find((c) => c !== hookA) || activeHookMeta.examples[1] || activeHookMeta.examples[0];
+    const hookB = hookAlt1.trim() || fallbackB;
+    const fallbackC =
+      hookPrimaryChoices.find((c) => c !== hookA && c !== hookB) ||
+      `Khusus ${audienceText.split(',')[0]}: jangan lewati langkah di detik ke-5 tentang ${keywordText}.`;
+    const hookC = hookAlt2.trim() || fallbackC;
+
+    const hookVis = hookVisualText.trim() || `Frame pembuka fokus ekspresi tegas dengan teks layar besar: "${topicText.toUpperCase().slice(0, 42)}" di safe zone.`;
+    const bridgeAud = bridgeAudio.trim() || `Masalahnya bukan di niatnya, tapi kebanyakan orang melewatkan satu urutan dasar tentang ${keywordText}.`;
+    const bodyAud =
+      bodyAudio.trim() ||
+      `Pertama, kenali akar masalah pada ${keywordText}.\nKedua, terapkan langkah koreksi sesuai standar ${brandName}.\nKetiga, evaluasi hasilnya secara konsisten tanpa langkah berlebihan.`;
+    const ctaAud = ctaAudio.trim() || ctaAudioChoices[0] || `Simpan video ini sebagai panduan ${keywordText} dan cek info lengkap di profil ${handle}.`;
+
+    const retentionReason = `Opsi A dipilih sebagai hook utama menggunakan mekanisme ${activeHookMeta.title} (Formula: ${activeHookMeta.formula}). Kalimat pembuka langsung menyasar ${audienceText.split(',')[0]} dalam 3 detik pertama tanpa sapaan basa-basi, dipadukan dengan teks layar kontras untuk penonton tanpa suara (Muted-First).`;
+
+    const qcEvaluations = [
+      {
+        code: 'a',
+        label: '3 kata pertama langsung masuk ke inti topik tanpa sapaan basa-basi',
+        passed: !antiPatternResult.found && Boolean(hookPrimary.trim() || hookA),
+        note: antiPatternResult.found
+          ? `Terdeteksi kata anti-pattern: "${antiPatternResult.matches[0]}"`
+          : 'Kalimat pembuka langsung membuka konteks masalah/klaim.',
+      },
+      {
+        code: 'b',
+        label: 'Catatan intonasi dan emosi penyampaian hook sudah ditetapkan',
+        passed: Boolean(hookEmotion.trim()),
+        note: hookEmotion.trim() ? `Delivery: ${hookEmotion}` : 'Isi emosi target hook terlebih dahulu.',
+      },
+      {
+        code: 'c',
+        label: 'Layered Hook aktif (Visual + Teks Layar + Audio selaras di 0-3 detik)',
+        passed: Boolean(hookVisualText.trim() && (hookPrimary.trim() || hookA)),
+        note: hookVisualText.trim()
+          ? 'Visual frame pertama dan audio sudah terisi.'
+          : 'Menggunakan saran visual default, disarankan mengisi teks layar spesifik.',
+      },
+      {
+        code: 'd',
+        label: 'Lolos gerbang Rubrik Hook (Truth > 0, Pull > 0, Total >= 8/12)',
+        passed: isRubricPass,
+        note: `Skor rubrik saat ini ${totalRubricScore}/12 (Truth: ${truthScore}, Pull: ${pullScore}).`,
+      },
+      {
+        code: 'e',
+        label: 'Bridge (3-8 dtk) menyambungkan masalah dan menahan jawaban utama',
+        passed: Boolean(bridgeAudio.trim()),
+        note: bridgeAudio.trim() ? 'Kalimat transisi bridge sudah terisi.' : 'Masih memakai draft bridge standar.',
+      },
+      {
+        code: 'f',
+        label: 'Body (8-50 dtk) mengalir terstruktur dan selaras Tone of Voice klien',
+        passed: Boolean(bodyAudio.trim()),
+        note: bodyAudio.trim()
+          ? `Sesuai karakter ${activeBrandProfile?.voiceTone.split('.')[0] || 'percakapan natural'}.`
+          : 'Isi poin utama body agar siap masuk tahap rekaman.',
+      },
+      {
+        code: 'g',
+        label: 'Bebas klaim tanpa bukti dan mematuhi batasan Brand Don\'ts',
+        passed: Boolean(checkedQc['qc-10'] || checkedQc['qc-18'] || activeBrandProfile),
+        note: activeBrandProfile?.donts[0]
+          ? `Batas utama klien: ${activeBrandProfile.donts[0]}`
+          : 'Pastikan setiap klaim fakta memiliki rujukan nyata.',
+      },
+      {
+        code: 'h',
+        label: 'CTA hanya memuat satu instruksi jelas beserta alasan bertindak',
+        passed: Boolean(ctaAudio.trim()),
+        note: ctaAudio.trim() ? 'Instruksi CTA sudah spesifik.' : 'Pilih atau tulis satu kalimat CTA utama.',
+      },
+      {
+        code: 'i',
+        label: 'Akhir video memiliki transisi loop kembali ke frame awal',
+        passed: /loop|awal|frame 1|kembali/i.test(ctaVisualText),
+        note: /loop|awal|frame 1|kembali/i.test(ctaVisualText)
+          ? 'Arahan visual loop ending sudah tercatat.'
+          : 'Tambahkan arahan sambungan visual ke frame pertama.',
+      },
+      {
+        code: 'j',
+        label: 'Pacing kata dan estimasi durasi sesuai rentang retensi video pendek',
+        passed: pacingInfo.totalWords >= 25 && pacingInfo.estimatedSeconds <= 60,
+        note: `${pacingInfo.totalWords} kata (~${pacingInfo.estimatedSeconds} detik): ${pacingInfo.statusLabel}.`,
+      },
+      {
+        code: 'k',
+        label: 'Lulus uji tampilan tanpa suara (Muted-First 4 bagian)',
+        passed: Boolean(hookVisualText.trim() && bridgeVisualText.trim() && bodyVisualText.trim() && ctaVisualText.trim()),
+        note: hookVisualText.trim()
+          ? 'Keempat blok visual & teks layar sudah memiliki arahan.'
+          : 'Lengkapi teks layar pada blok Hook agar pesan terbaca saat dimute.',
+      },
+      {
+        code: 'l',
+        label: 'SEO Sosmed Triple Mention (Audio + Teks Layar + CTA/Caption)',
+        passed: seoCheck.isTripleMentionMet,
+        note: targetKeyword.trim()
+          ? `Keyword "${targetKeyword}": Audio (${seoCheck.inAudio ? 'Ada' : 'Belum'}), Layar (${seoCheck.inScreen ? 'Ada' : 'Belum'}), CTA (${seoCheck.inCaption ? 'Ada' : 'Belum'}).`
+          : 'Isi kolom Target Keyword SEO untuk mengaktifkan pengecekan 3 titik.',
+      },
+    ];
+
+    const primaryMetricFocus =
+      objective === 'conversion'
+        ? 'Link Click Rate (CTR > 1.5%) & DM/Inquiry Masuk'
+        : objective === 'engagement'
+        ? 'Engagement Rate (> 5% TikTok / > 3% Reels) & Save/Share'
+        : '3-Second Hold Rate (> Median Akun) & Watch-Through Rate (> 40%)';
+
+    const kpiRows = [
+      {
+        tier: 'Primary (Kualitas Inti)',
+        metric: '3-Second Hold & Watch-Through Rate (WTR)',
+        target: 'Hold > Median Akun | WTR > 40% (durasi < 35 dtk) atau > 25% (durasi > 35 dtk)',
+        rationale: `Fokus tujuan ${objective.toUpperCase()}: ${primaryMetricFocus}`,
+      },
+      {
+        tier: 'Secondary (Jangkauan & Nilai)',
+        metric: 'Save Rate, Share Rate & Organik Reach',
+        target: 'Save > 3% views | Share > 2% views | Reach 3x median akun',
+        rationale: `Indikator nilai rujukan pilar ${pillarText} (${activeBrandProfile?.targetKpi || 'Retensi & Interaksi'})`,
+      },
+      {
+        tier: 'Tertiary (Tindakan Lanjutan)',
+        metric: 'Profile Visit & Bio Link / Inquiry CTR',
+        target: 'Profile Visit > 1% tayangan | Link CTR > 1.5%',
+        rationale: `Mengukur efektivitas CTA pada akun ${handle}`,
+      },
+    ];
+
+    const rawTags = [
+      ...(currentBrand?.mandatoryHashtags || []),
+      `#${brandName.replace(/[^a-zA-Z0-9]/g, '').toLowerCase()}`,
+      `#${keywordText.replace(/[^a-zA-Z0-9]/g, '').toLowerCase()}`,
+      `#${pillarText.split(' ')[0].replace(/[^a-zA-Z0-9]/g, '').toLowerCase()}`,
+    ].filter((tag) => tag.length > 2);
+    const hashtagLine = Array.from(new Set(rawTags.map((t) => (t.startsWith('#') ? t : `#${t}`)))).slice(0, 6).join(' ');
+
+    const captionA = `${hookA}\n\nInti pembahasannya: ${topicText} (${keywordText}).\n\n${ctaAud}\n\n${hashtagLine}`;
+    const bodyPreviewLine = bodyAud
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .slice(0, 3)
+      .join('\n');
+    const captionB = `${hookB}\n\n${bridgeAud}\n\n${bodyPreviewLine}\n\nBagian mana yang paling sering kamu alami soal ${keywordText}? Tulis di kolom komentar atau simpan postingan ini buat rujukan nanti.\n${ctaAud}\n\n${hashtagLine}`;
+
+    const coverThumbnailText = (title.trim() || hookA).slice(0, 48).toUpperCase();
+    const pinnedCommentText = `Buat yang mau tanya detail soal ${keywordText}, tulis pertanyaanmu di balasan komentar ini atau cek tautan resmi di bio ${handle}.`;
+
+    const distributionPlan = {
+      level1: `Tayangkan di akun utama ${handle} (${activeBrandProfile?.dominantFormat || 'TikTok & Instagram Reels 9:16'}) pada jam aktif ${audienceText.split(',')[0]}. Aktifkan Golden Hour 30-60 menit pertama untuk membalas komentar awal secara manusiawi.`,
+      level2: 'Evaluasi setelah tayang minimal 3 jam: jika WTR mencapai >= 40% atau views organik menembus baseline akun, distribusikan potongan klip ke jaringan Clipper / Media Promote.',
+      level3: `Bagikan tautan video ke kanal komunitas, grup WhatsApp pelanggan, atau newsletter internal yang relevan dengan kategori ${activeBrandProfile?.category || currentBrand?.category || 'klien'}.`,
+      coverThumbnailText,
+      pinnedCommentText,
+    };
+
+    const qcPassTotal = qcEvaluations.filter((q) => q.passed).length;
+
+    const fullDocumentText = `DOKUMEN PRODUKSI SKRIP VIDEO PENDEK (SOP KONTEN KREATIF v2.0)
+Klien: ${brandName} (${handle})
+Judul: ${topicText}
+Pilar: ${pillarText} | Tujuan: ${objective.toUpperCase()} | Target Durasi: ${targetDuration}
+Target Audiens: ${audienceText}
+Keyword SEO (Triple Mention): ${keywordText}
+Estimasi Pacing: ${pacingInfo.totalWords} kata (~${pacingInfo.estimatedSeconds} detik, ${pacingInfo.statusLabel})
+
+====================================================================
+BAGIAN 1: TIGA PILIHAN HOOK & ANALISIS RETENSI 3 DETIK AWAL
+====================================================================
+Formula Hook: ${activeHookMeta.title} (${activeHookMeta.number}) - ${activeHookMeta.formula}
+- Opsi A (Pilihan Utama): "${hookA}"
+- Opsi B (Alternatif 1): "${hookB}"
+- Opsi C (Alternatif 2): "${hookC}"
+Alasan Pemilihan Retensi:
+${retentionReason}
+
+====================================================================
+BAGIAN 2: SKRIP LENGKAP TABEL PRODUKSI (STANDAR BAB 3.2)
+====================================================================
+1. HOOK (0-3 dtk)
+   - Visual & Teks Layar: ${hookVis}
+   - Audio / Dialog / VO: "${hookA}"
+   - Catatan Emosi: ${hookEmotion}
+
+2. BRIDGE (3-8 dtk)
+   - Visual & Teks Layar: ${bridgeVisualText}
+   - Audio / Dialog / VO: "${bridgeAud}"
+   - Catatan Emosi: ${bridgeEmotion}
+
+3. BODY (8-50 dtk)
+   - Visual & Teks Layar: ${bodyVisualText}
+   - Audio / Dialog / VO:
+${bodyAud}
+   - Catatan Emosi: ${bodyEmotion}
+
+4. CTA & LOOP (50-60 dtk)
+   - Visual & Teks Layar: ${ctaVisualText}
+   - Audio / Dialog / VO: "${ctaAud}"
+   - Catatan Emosi: ${ctaEmotion}
+
+====================================================================
+BAGIAN 3: EVALUASI QC SKRIP (${qcPassTotal}/${qcEvaluations.length} POIN TERPENUHI)
+====================================================================
+${qcEvaluations.map((q) => `[${q.passed ? 'YA' : 'CEK'}] (${q.code}) ${q.label} -> ${q.note}`).join('\n')}
+
+====================================================================
+BAGIAN 4: TARGET ACUAN KPI SEBELUM PRODUKSI (STANDAR SOP BAB 4.2)
+====================================================================
+${kpiRows.map((r) => `- ${r.tier} | ${r.metric}: ${r.target} (${r.rationale})`).join('\n')}
+
+====================================================================
+BAGIAN 5: STRATEGI DISTRIBUSI 3 LEVEL & SEO SOSMED (BAB 5)
+====================================================================
+- Level 1 (Akun Utama & Golden Hour): ${distributionPlan.level1}
+- Level 2 (Clipper & Media Promote): ${distributionPlan.level2}
+- Level 3 (WhatsApp & Komunitas): ${distributionPlan.level3}
+- Teks Cover Thumbnail: "${coverThumbnailText}"
+- Pinned Comment: "${pinnedCommentText}"
+
+====================================================================
+BAGIAN 6: CAPTION SIAP POSTING TIKTOK & REELS
+====================================================================
+[OPSI A: RINGKAS & DIRECT SEO]
+${captionA}
+
+[OPSI B: STORYTELLING & INTERAKTIF]
+${captionB}
+
+====================================================================
+BAGIAN 7: STATUS PENYERAHAN BERKAS PRODUKSI
+====================================================================
+Status Naskah: Siap Review Creative Director (SLA Maks. 1 Hari Kerja)
+Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercentage}%)
+`;
+
+    return {
+      brandName,
+      handle,
+      topicText,
+      pillarText,
+      audienceText,
+      keywordText,
+      hookA,
+      hookB,
+      hookC,
+      hookVis,
+      bridgeAud,
+      bodyAud,
+      ctaAud,
+      retentionReason,
+      qcEvaluations,
+      qcPassTotal,
+      kpiRows,
+      distributionPlan,
+      captionA,
+      captionB,
+      fullDocumentText,
+    };
+  }, [
+    currentBrand,
+    activeBrandProfile,
+    targetAudience,
+    title,
+    brandChoices,
+    pillar,
+    targetKeyword,
+    hookPrimary,
+    hookPrimaryChoices,
+    activeHookMeta,
+    hookAlt1,
+    hookAlt2,
+    hookVisualText,
+    bridgeAudio,
+    bodyAudio,
+    ctaAudio,
+    ctaAudioChoices,
+    antiPatternResult,
+    hookEmotion,
+    isRubricPass,
+    totalRubricScore,
+    truthScore,
+    pullScore,
+    checkedQc,
+    ctaVisualText,
+    pacingInfo,
+    bridgeVisualText,
+    bodyVisualText,
+    seoCheck,
+    objective,
+    targetDuration,
+    bridgeEmotion,
+    bodyEmotion,
+    ctaEmotion,
+    qcPassedCount,
+    qcTotal,
+    qcPercentage,
+  ]);
+
+  const activeFullOutputText =
+    outputSourceMode === 'ai' && aiGeneratedOutput.trim()
+      ? aiGeneratedOutput
+      : sopSevenParts.fullDocumentText;
+
+  const hasAnyGeminiKey = serverHasGeminiKey || Boolean(localGeminiKey.trim());
+
+  const handleSaveLocalKey = () => {
+    const cleaned = draftKeyInput.trim();
+    setLocalGeminiKey(cleaned);
+    try {
+      if (cleaned) {
+        localStorage.setItem(FREE_KEY_STORAGE, cleaned);
+        setKeySavedNotice('Free Key Gemini tersimpan di browser perangkat ini.');
+      } else {
+        localStorage.removeItem(FREE_KEY_STORAGE);
+        setKeySavedNotice('Key lokal dihapus dari browser.');
+      }
+    } catch {
+      setKeySavedNotice('Key aktif untuk sesi ini.');
+    }
+    setAiError('');
+    setTimeout(() => setKeySavedNotice(''), 3000);
+  };
+
+  const handleClearLocalKey = () => {
+    setDraftKeyInput('');
+    setLocalGeminiKey('');
+    try {
+      localStorage.removeItem(FREE_KEY_STORAGE);
+    } catch {}
+    setKeySavedNotice('Key lokal berhasil dihapus.');
+    setTimeout(() => setKeySavedNotice(''), 2500);
+  };
+
+  const handleGenerateWithGemini = async () => {
+    const outputEl = document.getElementById('sop-seven-part-output');
+    if (outputEl) {
+      outputEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    if (!hasAnyGeminiKey) {
+      setShowKeyDrawer(true);
+      setAiError(
+        'Belum ada Free Key Gemini. Ambil key gratis tanpa kartu kredit di Google AI Studio lalu tempel di bawah, atau langsung gunakan Output Lokal 7 Bagian yang sudah tampil.'
+      );
+      return;
+    }
+
+    setAiLoading(true);
+    setAiError('');
+    try {
+      const res = await fetch('/api/generate-script', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: generateAiMasterPrompt(),
+          apiKey: localGeminiKey.trim() || undefined,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.output) {
+        setAiError(data?.error || 'Gagal menghasilkan variasi AI. Output Lokal 7 Bagian tetap siap dipakai.');
+        return;
+      }
+      setAiGeneratedOutput(data.output);
+      setAiUsedModel(data.model || 'gemini');
+      setOutputSourceMode('ai');
+    } catch {
+      setAiError('Koneksi jaringan terputus saat menghubungi Gemini API. Output Lokal 7 Bagian tetap aktif.');
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
   const handleCopyAiPrompt = () => {
     const promptText = generateAiMasterPrompt();
     navigator.clipboard.writeText(promptText);
     setCopiedPrompt(true);
     setTimeout(() => setCopiedPrompt(false), 2200);
+  };
+
+  const handleCopyFullSopOutput = () => {
+    navigator.clipboard.writeText(activeFullOutputText);
+    setCopiedFullSop(true);
+    setTimeout(() => setCopiedFullSop(false), 2200);
+  };
+
+  const handleCopyCaptionOption = (key: string, text: string) => {
+    navigator.clipboard.writeText(text);
+    setCopiedCaptionKey(key);
+    setTimeout(() => setCopiedCaptionKey(''), 2200);
+  };
+
+  const handleCopySavedCardScript = (card: ContentCardItem) => {
+    navigator.clipboard.writeText(card.caption || card.captionSnippet || card.title);
+    setCopiedSavedCardId(card.id);
+    setTimeout(() => setCopiedSavedCardId(''), 2200);
   };
 
   const handleCopyScript = () => {
@@ -568,36 +1021,47 @@ ${FULL_SOP_DOCUMENT_TEXT}
 
   const handleDownloadScript = () => {
     const element = document.createElement('a');
-    const file = new Blob([generateFormattedScript()], { type: 'text/plain;charset=utf-8' });
+    const file = new Blob([activeFullOutputText], { type: 'text/plain;charset=utf-8' });
     element.href = URL.createObjectURL(file);
-    element.download = `skrip-${(title || 'konten').toLowerCase().replace(/\s+/g, '-')}.txt`;
+    element.download = `sop-7-bagian-${(title || sopSevenParts.topicText || 'konten').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.txt`;
     document.body.appendChild(element);
     element.click();
     document.body.removeChild(element);
   };
 
+  const handlePrintSopDocument = () => {
+    setActiveSopSectionFilter(0);
+    setTimeout(() => {
+      window.print();
+    }, 80);
+  };
+
   const handleSaveToCalendar = () => {
-    if (!title.trim()) {
-      alert('Mohon masukkan judul konten terlebih dahulu.');
+    setSaveErrorMsg('');
+    const resolvedTitle = title.trim();
+    if (!resolvedTitle) {
+      setSaveErrorMsg('Isi atau pilih Judul Konten pada Langkah 01 terlebih dahulu sebelum menyimpan skrip.');
+      const titleInput = document.getElementById('script-builder-title-input');
+      if (titleInput) titleInput.focus();
       return;
     }
     if (!onCreateCard || !currentBrand?.id) {
-      alert('Fitur penyimpanan aktif saat brand dipilih.');
+      setSaveErrorMsg('Pilih klien aktif terlebih dahulu sebelum menyimpan skrip.');
       return;
     }
 
-    const scriptText = generateFormattedScript();
+    const scriptText = activeFullOutputText;
     const newCard: ContentCardItem = {
       id: `card-${Date.now()}`,
       brandId: currentBrand.id,
-      title: title.trim(),
+      title: resolvedTitle,
       week: 'Week 1',
       format: 'Video',
       platform: 'TikTok & Reels',
       pillar: pillar || 'Edukasi',
       caption: scriptText,
-      captionSnippet: hookPrimary || scriptText.slice(0, 120),
-      notes: `Hook: ${activeHookMeta.title} (${activeHookMeta.number}). Estimasi: ${pacingInfo.estimatedSeconds}s. QC: ${qcPassedCount}/${qcTotal}.`,
+      captionSnippet: sopSevenParts.hookA.slice(0, 140),
+      notes: `SOP 7 Bagian (${outputSourceMode === 'ai' ? `Gemini AI: ${aiUsedModel}` : 'Generator Lokal'}). Hook: ${activeHookMeta.title} (${activeHookMeta.number}). Estimasi: ${pacingInfo.estimatedSeconds}s. QC: ${sopSevenParts.qcPassTotal}/12.`,
       status: 'copywriting',
       dueDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
       assignee: {
@@ -608,13 +1072,10 @@ ${FULL_SOP_DOCUMENT_TEXT}
     };
 
     onCreateCard(newCard);
-    setSaveSuccessMsg('Skrip berhasil didaftarkan ke Pipeline & Kalender!');
+    setSaveSuccessMsg('Skrip tersimpan ke Daftar Skrip di bawah dan Kalender Produksi.');
     setTimeout(() => {
       setSaveSuccessMsg('');
-      if (onNavigateToCalendar) {
-        onNavigateToCalendar();
-      }
-    }, 1500);
+    }, 5000);
   };
 
   return (
@@ -623,6 +1084,7 @@ ${FULL_SOP_DOCUMENT_TEXT}
           TOP COMMAND BANNER (SOP STRATEGI PENULISAN KONTEN KREATIF v2.0)
           ========================================================================= */}
       <div
+        className="no-print"
         style={{
           background: 'linear-gradient(135deg, #0B1038 0%, #161A42 50%, #232258 100%)',
           borderRadius: 'var(--radius-md)',
@@ -809,7 +1271,7 @@ ${FULL_SOP_DOCUMENT_TEXT}
       {/* =========================================================================
           MAIN NAVIGATION SUB-TABS (MOBILE TOUCH FRIENDLY)
           ========================================================================= */}
-      <div className="script-nav-tabs-wrapper">
+      <div className="script-nav-tabs-wrapper no-print">
         <button
           type="button"
           onClick={() => setActiveTab('builder')}
@@ -867,7 +1329,8 @@ ${FULL_SOP_DOCUMENT_TEXT}
           TAB 1: SCRIPT BUILDER WORKSPACE
           ========================================================================= */}
       {activeTab === 'builder' && (
-        <div className="script-builder-main-grid">
+        <>
+        <div className="script-builder-main-grid no-print">
           {/* Main Content Area */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
             {/* View Mode Toolbar: Form / Table / Muted Preview */}
@@ -1000,23 +1463,30 @@ ${FULL_SOP_DOCUMENT_TEXT}
                   <div className="script-two-col-grid">
                     <div style={{ gridColumn: '1 / -1' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                        <label style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)' }}>
+                        <label htmlFor="script-builder-title-input" style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)' }}>
                           Judul Konten / Topik Utama *
                         </label>
                         <span style={{ fontSize: '12px', color: 'var(--primary-600)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
-                          <Sparkles size={13} /> Pilihan Ganda Judul:
+                          <Sparkles size={13} aria-hidden="true" /> Pilihan Ganda Judul:
                         </span>
                       </div>
                       <MultipleChoiceSelector
                         options={brandChoices.titles}
                         selectedValue={title}
-                        onSelect={(val) => setTitle(val)}
+                        onSelect={(val) => {
+                          setTitle(val);
+                          setSaveErrorMsg('');
+                        }}
                         layout="stack"
                       />
                       <input
+                        id="script-builder-title-input"
                         type="text"
                         value={title}
-                        onChange={(e) => setTitle(e.target.value)}
+                        onChange={(e) => {
+                          setTitle(e.target.value);
+                          if (saveErrorMsg) setSaveErrorMsg('');
+                        }}
                         placeholder="Atau sesuaikan / ketik judul manual di sini..."
                         style={{
                           width: '100%',
@@ -1716,101 +2186,153 @@ ${FULL_SOP_DOCUMENT_TEXT}
                   </div>
                 </div>
 
-                {/* Primary Actions: Copy, Download, & Save to Pipeline */}
-                <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    onClick={handleCopyAiPrompt}
-                    title="Menyalin prompt input brief beserta dokumen lengkap modul SOP Strategi Penulisan Konten Kreatif v2.0 untuk AI"
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '8px',
-                      background: copiedPrompt ? '#22A06B' : 'linear-gradient(135deg, #4338E8 0%, #6366F1 100%)',
-                      color: '#FFFFFF',
-                      padding: '10px 18px',
-                      borderRadius: '6px',
-                      border: 'none',
-                      fontSize: '13px',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      boxShadow: '0 2px 8px rgba(67, 56, 232, 0.3)',
-                      transition: 'all 0.2s',
-                    }}
-                  >
-                    {copiedPrompt ? <Check size={16} /> : <Sparkles size={16} />}
-                    <span>{copiedPrompt ? 'Prompt & Modul SOP Tersalin!' : 'Salin Master Prompt AI (SOP 7 Bagian)'}</span>
-                  </button>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="sop-action-btn"
+                      onClick={() => {
+                        setOutputSourceMode('local');
+                        const el = document.getElementById('sop-seven-part-output');
+                        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }}
+                      style={{
+                        background: 'var(--navy-900)',
+                        color: '#FFFFFF',
+                      }}
+                    >
+                      <Eye size={16} aria-hidden="true" />
+                      <span>Lihat Output 7 Bagian di Bawah</span>
+                    </button>
 
-                  <button
-                    type="button"
-                    onClick={handleCopyScript}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '8px',
-                      background: copiedScript ? '#22A06B' : 'var(--navy-900)',
-                      color: '#FFFFFF',
-                      padding: '10px 18px',
-                      borderRadius: '6px',
-                      border: 'none',
-                      fontSize: '13px',
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                      transition: 'background 0.2s',
-                    }}
-                  >
-                    {copiedScript ? <Check size={16} /> : <Copy size={16} />}
-                    <span>{copiedScript ? 'Naskah Tersalin!' : 'Salin Format Skrip Lengkap'}</span>
-                  </button>
+                    <button
+                      type="button"
+                      className="sop-action-btn"
+                      onClick={handleGenerateWithGemini}
+                      disabled={aiLoading}
+                      style={{
+                        background: 'var(--primary-600)',
+                        color: '#FFFFFF',
+                      }}
+                    >
+                      <Sparkles size={16} aria-hidden="true" />
+                      <span>{aiLoading ? 'Menyusun Variasi AI...' : 'Generate Variasi Gemini AI (Free)'}</span>
+                    </button>
 
-                  <button
-                    type="button"
-                    onClick={handleDownloadScript}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '8px',
-                      background: '#FFFFFF',
-                      color: 'var(--navy-900)',
-                      border: '1px solid var(--border)',
-                      padding: '10px 16px',
-                      borderRadius: '6px',
-                      fontSize: '13px',
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    <Download size={16} />
-                    <span>Unduh TXT</span>
-                  </button>
+                    <button
+                      type="button"
+                      className="sop-action-btn"
+                      onClick={handleSaveToCalendar}
+                      style={{
+                        background: '#166534',
+                        color: '#FFFFFF',
+                      }}
+                    >
+                      <PlusCircle size={16} aria-hidden="true" />
+                      <span>Simpan ke Daftar Skrip & Kalender</span>
+                    </button>
 
-                  <button
-                    type="button"
-                    onClick={handleSaveToCalendar}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '8px',
-                      background: 'var(--primary-600)',
-                      color: '#FFFFFF',
-                      padding: '10px 18px',
-                      borderRadius: '6px',
-                      border: 'none',
-                      fontSize: '13px',
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    <PlusCircle size={16} />
-                    <span>Simpan ke Kalender & Pipeline Konten</span>
-                  </button>
+                    <button
+                      type="button"
+                      className="sop-action-btn"
+                      onClick={handleCopyAiPrompt}
+                      title="Salin teks prompt beserta lampiran modul SOP untuk ditempel manual ke chat AI luar bila diperlukan"
+                      style={{
+                        background: copiedPrompt ? '#166534' : '#FFFFFF',
+                        color: copiedPrompt ? '#FFFFFF' : 'var(--navy-900)',
+                        borderColor: '#CBD5E1',
+                      }}
+                    >
+                      {copiedPrompt ? <Check size={16} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}
+                      <span>{copiedPrompt ? 'Master Prompt Tersalin' : 'Salin Master Prompt Manual'}</span>
+                    </button>
+                  </div>
+
+                  {saveErrorMsg && (
+                    <div
+                      role="alert"
+                      style={{
+                        background: '#FDECEC',
+                        border: '1px solid #FCA5A5',
+                        color: '#991B1B',
+                        padding: '10px 14px',
+                        borderRadius: '8px',
+                        fontSize: '13px',
+                        fontWeight: 600,
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '8px',
+                      }}
+                    >
+                      <AlertTriangle size={16} aria-hidden="true" />
+                      <span>{saveErrorMsg}</span>
+                    </div>
+                  )}
 
                   {saveSuccessMsg && (
-                    <span style={{ fontSize: '12px', fontWeight: 600, color: '#22A06B', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                      <CheckCircle2 size={15} />
-                      {saveSuccessMsg}
-                    </span>
+                    <div
+                      role="status"
+                      style={{
+                        background: '#E6F7EE',
+                        border: '1px solid #86EFAC',
+                        color: '#166534',
+                        padding: '10px 14px',
+                        borderRadius: '8px',
+                        fontSize: '13px',
+                        fontWeight: 600,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        flexWrap: 'wrap',
+                        gap: '10px',
+                      }}
+                    >
+                      <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <CheckCircle2 size={16} aria-hidden="true" />
+                        <span>{saveSuccessMsg}</span>
+                      </span>
+                      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const listEl = document.getElementById('saved-scripts-panel');
+                            if (listEl) listEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                          }}
+                          style={{
+                            background: '#FFFFFF',
+                            color: '#166534',
+                            border: '1px solid #166534',
+                            borderRadius: '6px',
+                            padding: '6px 12px',
+                            fontSize: '12px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            minHeight: '44px',
+                          }}
+                        >
+                          Lihat di Daftar Skrip
+                        </button>
+                        {onNavigateToCalendar && (
+                          <button
+                            type="button"
+                            onClick={onNavigateToCalendar}
+                            style={{
+                              background: '#166534',
+                              color: '#FFFFFF',
+                              border: 'none',
+                              borderRadius: '6px',
+                              padding: '8px 14px',
+                              fontSize: '12px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              minHeight: '44px',
+                            }}
+                          >
+                            Buka Kalender Bulanan
+                          </button>
+                        )}
+                      </div>
+                    </div>
                   )}
                 </div>
               </>
@@ -2195,6 +2717,1001 @@ ${FULL_SOP_DOCUMENT_TEXT}
             </div>
           </div>
         </div>
+
+        {/* Panel Output Jadi SOP 7 Bagian (Lokal Tanpa API + Opsi Free Key Gemini AI) */}
+        <section id="sop-seven-part-output" className="sop-output-panel" aria-labelledby="sop-output-heading">
+          <div className="sop-output-header">
+            <div className="sop-output-header-top">
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '6px' }}>
+                  <span
+                    style={{
+                      background: outputSourceMode === 'ai' && aiGeneratedOutput ? '#166534' : 'var(--primary-600)',
+                      color: '#FFFFFF',
+                      padding: '3px 10px',
+                      borderRadius: '6px',
+                      fontSize: '11px',
+                      fontWeight: 800,
+                      letterSpacing: '0.4px',
+                      textTransform: 'uppercase',
+                    }}
+                  >
+                    {outputSourceMode === 'ai' && aiGeneratedOutput
+                      ? `Variasi Gemini AI (${aiUsedModel})`
+                      : 'Output Lokal SOP v2.0 (Aktif Tanpa API)'}
+                  </span>
+                  <span style={{ fontSize: '12px', color: '#CBD5E1' }}>
+                    {sopSevenParts.brandName} ({sopSevenParts.handle})
+                  </span>
+                </div>
+                <h3 id="sop-output-heading" style={{ fontSize: '19px', fontWeight: 800, margin: 0, color: '#FFFFFF' }}>
+                  Hasil Naskah Lengkap SOP 7 Bagian: {sopSevenParts.topicText}
+                </h3>
+                <p style={{ fontSize: '13px', color: '#CBD5E1', margin: '4px 0 0', maxWidth: '720px', lineHeight: 1.45 }}>
+                  Seluruh 7 bagian di bawah ini otomatis tersusun dari pilihan form dan profil klien tanpa membutuhkan token berbayar. Jika ingin variasi kalimat baru dari Gemini Free Tier, hubungkan key gratis Google AI Studio.
+                </p>
+              </div>
+
+              <div className="no-print" style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="sop-action-btn"
+                  onClick={handleCopyFullSopOutput}
+                  style={{
+                    background: copiedFullSop ? '#166534' : '#FFFFFF',
+                    color: copiedFullSop ? '#FFFFFF' : 'var(--navy-900)',
+                  }}
+                >
+                  {copiedFullSop ? <Check size={16} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}
+                  <span>{copiedFullSop ? '7 Bagian Tersalin' : 'Salin 7 Bagian'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="sop-action-btn"
+                  onClick={handleDownloadScript}
+                  style={{
+                    background: 'rgba(255, 255, 255, 0.12)',
+                    color: '#FFFFFF',
+                    borderColor: 'rgba(255, 255, 255, 0.25)',
+                  }}
+                >
+                  <Download size={16} aria-hidden="true" />
+                  <span>Unduh TXT</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="sop-action-btn"
+                  onClick={handlePrintSopDocument}
+                  style={{
+                    background: 'rgba(255, 255, 255, 0.12)',
+                    color: '#FFFFFF',
+                    borderColor: 'rgba(255, 255, 255, 0.25)',
+                  }}
+                >
+                  <Printer size={16} aria-hidden="true" />
+                  <span>Cetak / Simpan PDF</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="sop-action-btn"
+                  onClick={handleSaveToCalendar}
+                  style={{
+                    background: 'var(--primary-600)',
+                    color: '#FFFFFF',
+                  }}
+                >
+                  <PlusCircle size={16} aria-hidden="true" />
+                  <span>Simpan Skrip</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Bar Kontrol Mode Lokal vs Gemini Free Tier */}
+            <div
+              className="no-print"
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: '10px',
+                paddingTop: '12px',
+                borderTop: '1px solid rgba(255, 255, 255, 0.12)',
+              }}
+            >
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="sop-action-btn"
+                  onClick={() => setOutputSourceMode('local')}
+                  style={{
+                    background: outputSourceMode === 'local' ? '#FFFFFF' : 'rgba(255, 255, 255, 0.08)',
+                    color: outputSourceMode === 'local' ? 'var(--navy-900)' : '#E2E8F0',
+                    padding: '8px 14px',
+                  }}
+                >
+                  <Layers size={15} aria-hidden="true" />
+                  <span>Mode Lokal SOP (Instan, Rp 0)</span>
+                </button>
+
+                {aiGeneratedOutput && (
+                  <button
+                    type="button"
+                    className="sop-action-btn"
+                    onClick={() => setOutputSourceMode('ai')}
+                    style={{
+                      background: outputSourceMode === 'ai' ? '#FFFFFF' : 'rgba(255, 255, 255, 0.08)',
+                      color: outputSourceMode === 'ai' ? 'var(--navy-900)' : '#E2E8F0',
+                      padding: '8px 14px',
+                    }}
+                  >
+                    <Sparkles size={15} aria-hidden="true" />
+                    <span>Hasil Variasi Gemini AI</span>
+                  </button>
+                )}
+              </div>
+
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="sop-action-btn"
+                  onClick={() => setShowKeyDrawer((prev) => !prev)}
+                  style={{
+                    background: 'rgba(255, 255, 255, 0.1)',
+                    color: '#FFFFFF',
+                    borderColor: 'rgba(255, 255, 255, 0.22)',
+                    padding: '8px 14px',
+                  }}
+                >
+                  <KeyRound size={15} aria-hidden="true" />
+                  <span>
+                    {serverHasGeminiKey
+                      ? 'Key .env.local Terdeteksi'
+                      : localGeminiKey
+                      ? 'Free Key Tersimpan (Ubah)'
+                      : 'Pasang Free Key AI Studio (Opsional)'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  className="sop-action-btn"
+                  onClick={handleGenerateWithGemini}
+                  disabled={aiLoading}
+                  style={{
+                    background: '#166534',
+                    color: '#FFFFFF',
+                    padding: '8px 16px',
+                  }}
+                >
+                  <Sparkles size={15} aria-hidden="true" />
+                  <span>{aiLoading ? 'Memproses...' : 'Generate Variasi Gemini AI'}</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Laci Pengaturan Free Key Google AI Studio */}
+            {showKeyDrawer && (
+              <div
+                className="no-print"
+                style={{
+                  background: '#FFFFFF',
+                  color: 'var(--text-primary)',
+                  padding: '14px 16px',
+                  borderRadius: '8px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '10px',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', flexWrap: 'wrap' }}>
+                  <div>
+                    <label htmlFor="gemini-free-key-input" style={{ fontSize: '13px', fontWeight: 700, color: 'var(--navy-900)', display: 'block' }}>
+                      Kunci API Gratis Google AI Studio (Opsional, Disimpan Lokal di Browser)
+                    </label>
+                    <p style={{ fontSize: '12px', color: 'var(--text-secondary)', margin: '3px 0 0', lineHeight: 1.45 }}>
+                      Login akun Google di{' '}
+                      <a
+                        href="https://aistudio.google.com/apikey"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{ color: 'var(--primary-600)', fontWeight: 700, textDecoration: 'underline' }}
+                      >
+                        aistudio.google.com/apikey
+                      </a>
+                      , klik Create API key (jalur Free Tier Rp 0 selama project tidak dihubungkan ke Cloud Billing), lalu tempel di bawah ini.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowKeyDrawer(false)}
+                    style={{
+                      background: '#F1F5F9',
+                      color: 'var(--text-primary)',
+                      border: '1px solid #CBD5E1',
+                      borderRadius: '6px',
+                      padding: '6px 12px',
+                      fontSize: '12px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      minHeight: '44px',
+                    }}
+                  >
+                    Tutup
+                  </button>
+                </div>
+
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  <input
+                    id="gemini-free-key-input"
+                    type="password"
+                    value={draftKeyInput}
+                    onChange={(e) => setDraftKeyInput(e.target.value)}
+                    placeholder="Tempel kode AIzaSy... dari Google AI Studio"
+                    style={{
+                      flex: '1 1 260px',
+                      minHeight: '44px',
+                      padding: '10px 12px',
+                      borderRadius: '6px',
+                      border: '1px solid #CBD5E1',
+                      fontSize: '13px',
+                      color: 'var(--text-primary)',
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="sop-action-btn"
+                    onClick={handleSaveLocalKey}
+                    style={{ background: 'var(--primary-600)', color: '#FFFFFF' }}
+                  >
+                    Simpan Key di Browser
+                  </button>
+                  {localGeminiKey && (
+                    <button
+                      type="button"
+                      className="sop-action-btn"
+                      onClick={handleClearLocalKey}
+                      style={{ background: '#FDECEC', color: '#991B1B', borderColor: '#FCA5A5' }}
+                    >
+                      Hapus Key
+                    </button>
+                  )}
+                </div>
+
+                {keySavedNotice && (
+                  <span role="status" style={{ fontSize: '12px', fontWeight: 700, color: '#166534' }}>
+                    {keySavedNotice}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Indikator Loading & Error Gemini AI */}
+          {aiLoading && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="no-print"
+              style={{
+                padding: '14px 20px',
+                background: 'var(--primary-50)',
+                borderBottom: '1px solid var(--primary-100)',
+                color: 'var(--navy-900)',
+                fontSize: '13px',
+                fontWeight: 700,
+                display: 'flex',
+                alignItems: 'center',
+                gap: '10px',
+              }}
+            >
+              <Clock size={16} color="var(--primary-600)" aria-hidden="true" />
+              <span>Menyusun 7 bagian SOP dengan Gemini AI berdasarkan brief dan profil klien aktif...</span>
+            </div>
+          )}
+
+          {aiError && (
+            <div
+              role="alert"
+              className="no-print"
+              style={{
+                padding: '12px 20px',
+                background: '#FFF4DC',
+                borderBottom: '1px solid #FCD34D',
+                color: '#92400E',
+                fontSize: '13px',
+                fontWeight: 600,
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '10px',
+                flexWrap: 'wrap',
+              }}
+            >
+              <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <AlertTriangle size={16} aria-hidden="true" />
+                <span>{aiError}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setAiError('')}
+                style={{
+                  background: '#FFFFFF',
+                  color: '#92400E',
+                  border: '1px solid #D97706',
+                  borderRadius: '6px',
+                  padding: '6px 12px',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  minHeight: '44px',
+                }}
+              >
+                Tutup Pesan
+              </button>
+            </div>
+          )}
+
+          {/* Tampilan Hasil Variasi Gemini AI jika dipilih */}
+          {outputSourceMode === 'ai' && aiGeneratedOutput ? (
+            <div className="sop-output-body">
+              <div
+                style={{
+                  background: '#F8FAFC',
+                  border: '1px solid #CBD5E1',
+                  borderRadius: '8px',
+                  padding: '18px',
+                  whiteSpace: 'pre-wrap',
+                  fontSize: '14px',
+                  lineHeight: 1.65,
+                  color: 'var(--text-primary)',
+                  fontFamily: 'var(--font-sans)',
+                }}
+              >
+                {aiGeneratedOutput}
+              </div>
+            </div>
+          ) : (
+            <>
+              {/* Filter Navigasi Cepat 7 Bagian SOP */}
+              <div className="sop-section-filter-bar no-print" role="tablist" aria-label="Filter bagian output SOP">
+                {[
+                  { id: 0, label: 'Semua 7 Bagian' },
+                  { id: 1, label: '1. Tiga Opsi Hook' },
+                  { id: 2, label: '2. Tabel Skrip' },
+                  { id: 3, label: '3. Evaluasi QC' },
+                  { id: 4, label: '4. Target KPI' },
+                  { id: 5, label: '5. Distribusi 3 Level' },
+                  { id: 6, label: '6. Caption & Hashtag' },
+                  { id: 7, label: '7. Berkas Produksi' },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeSopSectionFilter === tab.id}
+                    className={`sop-filter-chip ${activeSopSectionFilter === tab.id ? 'active' : ''}`}
+                    onClick={() => setActiveSopSectionFilter(tab.id)}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="sop-output-body">
+                {/* BAGIAN 1: TIGA PILIHAN HOOK + ALASAN RETENSI */}
+                {(activeSopSectionFilter === 0 || activeSopSectionFilter === 1) && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                      <h4 style={{ fontSize: '16px', fontWeight: 800, color: 'var(--navy-900)', margin: 0 }}>
+                        Bagian 1: Tiga Pilihan Hook ({activeHookMeta.title}) & Analisis Retensi 3 Detik
+                      </h4>
+                      <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--primary-600)', background: 'var(--primary-50)', padding: '4px 10px', borderRadius: '6px' }}>
+                        Formula: {activeHookMeta.formula}
+                      </span>
+                    </div>
+
+                    <div className="sop-hooks-three-grid">
+                      {[
+                        { label: 'Opsi A (Pilihan Utama)', text: sopSevenParts.hookA, isPrimary: true },
+                        { label: 'Opsi B (Alternatif Uji A/B)', text: sopSevenParts.hookB, isPrimary: false },
+                        { label: 'Opsi C (Sudut Pandang Cadangan)', text: sopSevenParts.hookC, isPrimary: false },
+                      ].map((opt, idx) => (
+                        <div
+                          key={idx}
+                          style={{
+                            border: opt.isPrimary ? '2px solid var(--primary-600)' : '1px solid #CBD5E1',
+                            background: opt.isPrimary ? 'var(--primary-50)' : '#FFFFFF',
+                            borderRadius: '8px',
+                            padding: '14px',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            justifyContent: 'space-between',
+                            gap: '10px',
+                          }}
+                        >
+                          <div>
+                            <span
+                              style={{
+                                display: 'inline-block',
+                                fontSize: '11px',
+                                fontWeight: 800,
+                                color: opt.isPrimary ? 'var(--primary-600)' : '#475569',
+                                textTransform: 'uppercase',
+                                marginBottom: '6px',
+                              }}
+                            >
+                              {opt.label}
+                            </span>
+                            <p style={{ fontSize: '14px', fontWeight: 700, color: 'var(--navy-900)', margin: 0, lineHeight: 1.45 }}>
+                              &ldquo;{opt.text}&rdquo;
+                            </p>
+                          </div>
+
+                          {!opt.isPrimary && (
+                            <button
+                              type="button"
+                              className="no-print"
+                              onClick={() => setHookPrimary(opt.text)}
+                              style={{
+                                alignSelf: 'flex-start',
+                                background: '#FFFFFF',
+                                color: 'var(--primary-600)',
+                                border: '1px solid var(--primary-600)',
+                                borderRadius: '6px',
+                                padding: '6px 12px',
+                                fontSize: '12px',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                                minHeight: '44px',
+                              }}
+                            >
+                              Gunakan sebagai Hook Utama
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+
+                    <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '8px', padding: '12px 14px', fontSize: '13px', color: 'var(--text-primary)', lineHeight: 1.5 }}>
+                      <strong>Alasan Psikologis Retensi 3 Detik Awal:</strong> {sopSevenParts.retentionReason}
+                    </div>
+                  </div>
+                )}
+
+                {/* BAGIAN 2: TABEL PRODUKSI STANDAR 5 KOLOM */}
+                {(activeSopSectionFilter === 0 || activeSopSectionFilter === 2) && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                      <h4 style={{ fontSize: '16px', fontWeight: 800, color: 'var(--navy-900)', margin: 0 }}>
+                        Bagian 2: Skrip Lengkap Tabel Produksi 5 Kolom (Standar BAB 3.2)
+                      </h4>
+                      <span style={{ fontSize: '12px', fontWeight: 700, color: '#166534', background: '#E6F7EE', padding: '4px 10px', borderRadius: '6px' }}>
+                        Estimasi Pacing: {pacingInfo.totalWords} kata (~{pacingInfo.estimatedSeconds} dtk)
+                      </span>
+                    </div>
+
+                    <div className="script-table-container" style={{ border: '1px solid #CBD5E1' }}>
+                      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px', textAlign: 'left', minWidth: '640px' }}>
+                        <thead>
+                          <tr style={{ background: '#F1F5F9', borderBottom: '1px solid #CBD5E1' }}>
+                            <th style={{ padding: '12px 14px', fontWeight: 800, color: 'var(--navy-900)', width: '14%' }}>Bagian</th>
+                            <th style={{ padding: '12px 14px', fontWeight: 800, color: 'var(--navy-900)', width: '11%' }}>Durasi</th>
+                            <th style={{ padding: '12px 14px', fontWeight: 800, color: 'var(--navy-900)', width: '28%' }}>Visual & Teks Layar (TOS)</th>
+                            <th style={{ padding: '12px 14px', fontWeight: 800, color: 'var(--navy-900)', width: '32%' }}>Audio / Dialog / VO</th>
+                            <th style={{ padding: '12px 14px', fontWeight: 800, color: 'var(--navy-900)', width: '15%' }}>Emosi & Delivery</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr style={{ borderBottom: '1px solid var(--border)' }}>
+                            <td style={{ padding: '12px 14px', fontWeight: 800, color: '#92400E' }}>1. HOOK</td>
+                            <td style={{ padding: '12px 14px', color: 'var(--text-secondary)' }}>0-3 dtk</td>
+                            <td style={{ padding: '12px 14px', color: 'var(--text-primary)', lineHeight: 1.45 }}>{sopSevenParts.hookVis}</td>
+                            <td style={{ padding: '12px 14px', color: 'var(--navy-900)', fontWeight: 700, lineHeight: 1.45 }}>&ldquo;{sopSevenParts.hookA}&rdquo;</td>
+                            <td style={{ padding: '12px 14px', color: 'var(--text-secondary)' }}>{hookEmotion}</td>
+                          </tr>
+                          <tr style={{ borderBottom: '1px solid var(--border)' }}>
+                            <td style={{ padding: '12px 14px', fontWeight: 800, color: '#1D4ED8' }}>2. BRIDGE</td>
+                            <td style={{ padding: '12px 14px', color: 'var(--text-secondary)' }}>3-8 dtk</td>
+                            <td style={{ padding: '12px 14px', color: 'var(--text-primary)', lineHeight: 1.45 }}>{bridgeVisualText}</td>
+                            <td style={{ padding: '12px 14px', color: 'var(--navy-900)', lineHeight: 1.45 }}>&ldquo;{sopSevenParts.bridgeAud}&rdquo;</td>
+                            <td style={{ padding: '12px 14px', color: 'var(--text-secondary)' }}>{bridgeEmotion}</td>
+                          </tr>
+                          <tr style={{ borderBottom: '1px solid var(--border)' }}>
+                            <td style={{ padding: '12px 14px', fontWeight: 800, color: 'var(--primary-600)' }}>3. BODY</td>
+                            <td style={{ padding: '12px 14px', color: 'var(--text-secondary)' }}>8-50 dtk</td>
+                            <td style={{ padding: '12px 14px', color: 'var(--text-primary)', lineHeight: 1.45 }}>{bodyVisualText}</td>
+                            <td style={{ padding: '12px 14px', color: 'var(--navy-900)', whiteSpace: 'pre-line', lineHeight: 1.45 }}>{sopSevenParts.bodyAud}</td>
+                            <td style={{ padding: '12px 14px', color: 'var(--text-secondary)' }}>{bodyEmotion}</td>
+                          </tr>
+                          <tr>
+                            <td style={{ padding: '12px 14px', fontWeight: 800, color: '#166534' }}>4. CTA & LOOP</td>
+                            <td style={{ padding: '12px 14px', color: 'var(--text-secondary)' }}>50-60 dtk</td>
+                            <td style={{ padding: '12px 14px', color: 'var(--text-primary)', lineHeight: 1.45 }}>{ctaVisualText}</td>
+                            <td style={{ padding: '12px 14px', color: 'var(--navy-900)', fontWeight: 700, lineHeight: 1.45 }}>&ldquo;{sopSevenParts.ctaAud}&rdquo;</td>
+                            <td style={{ padding: '12px 14px', color: 'var(--text-secondary)' }}>{ctaEmotion}</td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                {/* BAGIAN 3: EVALUASI QC OTOMATIS 12 POIN */}
+                {(activeSopSectionFilter === 0 || activeSopSectionFilter === 3) && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                      <h4 style={{ fontSize: '16px', fontWeight: 800, color: 'var(--navy-900)', margin: 0 }}>
+                        Bagian 3: Evaluasi QC Naskah Otomatis (BAB 3.3)
+                      </h4>
+                      <span
+                        style={{
+                          fontSize: '12px',
+                          fontWeight: 700,
+                          padding: '4px 10px',
+                          borderRadius: '6px',
+                          background: sopSevenParts.qcPassTotal >= 10 ? '#E6F7EE' : '#FFF4DC',
+                          color: sopSevenParts.qcPassTotal >= 10 ? '#166534' : '#92400E',
+                        }}
+                      >
+                        {sopSevenParts.qcPassTotal}/12 Kriteria Terpenuhi
+                      </span>
+                    </div>
+
+                    <div className="sop-two-up-grid">
+                      {sopSevenParts.qcEvaluations.map((item) => (
+                        <div
+                          key={item.code}
+                          style={{
+                            border: '1px solid #E2E8F0',
+                            borderRadius: '8px',
+                            padding: '12px 14px',
+                            background: '#FFFFFF',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '4px',
+                          }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
+                            <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--navy-900)', lineHeight: 1.4 }}>
+                              ({item.code}) {item.label}
+                            </span>
+                            <span
+                              style={{
+                                fontSize: '11px',
+                                fontWeight: 800,
+                                padding: '2px 8px',
+                                borderRadius: '4px',
+                                flexShrink: 0,
+                                background: item.passed ? '#E6F7EE' : '#FFF4DC',
+                                color: item.passed ? '#166534' : '#92400E',
+                              }}
+                            >
+                              {item.passed ? 'YA' : 'PERLU CEK'}
+                            </span>
+                          </div>
+                          <span style={{ fontSize: '12px', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                            {item.note}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* BAGIAN 4: TABEL TARGET KPI SEBELUM PRODUKSI */}
+                {(activeSopSectionFilter === 0 || activeSopSectionFilter === 4) && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    <div>
+                      <h4 style={{ fontSize: '16px', fontWeight: 800, color: 'var(--navy-900)', margin: 0 }}>
+                        Bagian 4: Tabel Target Acuan KPI Sebelum Produksi (Standar SOP BAB 4.2)
+                      </h4>
+                      <p style={{ fontSize: '12px', color: 'var(--text-secondary)', margin: '3px 0 0' }}>
+                        Nilai di bawah adalah ambang target standar modul SOP sebelum tayang, bukan klaim performa aktual.
+                      </p>
+                    </div>
+
+                    <div className="script-table-container" style={{ border: '1px solid #CBD5E1' }}>
+                      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px', textAlign: 'left', minWidth: '580px' }}>
+                        <thead>
+                          <tr style={{ background: '#F1F5F9', borderBottom: '1px solid #CBD5E1' }}>
+                            <th style={{ padding: '10px 14px', fontWeight: 800, color: 'var(--navy-900)' }}>Hierarki KPI</th>
+                            <th style={{ padding: '10px 14px', fontWeight: 800, color: 'var(--navy-900)' }}>Metrik Evaluasi</th>
+                            <th style={{ padding: '10px 14px', fontWeight: 800, color: 'var(--navy-900)' }}>Target Acuan SOP</th>
+                            <th style={{ padding: '10px 14px', fontWeight: 800, color: 'var(--navy-900)' }}>Fokus Konten Ini</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {sopSevenParts.kpiRows.map((row, idx) => (
+                            <tr key={idx} style={{ borderBottom: idx < sopSevenParts.kpiRows.length - 1 ? '1px solid var(--border)' : 'none' }}>
+                              <td style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--navy-900)' }}>{row.tier}</td>
+                              <td style={{ padding: '10px 14px', color: 'var(--text-primary)' }}>{row.metric}</td>
+                              <td style={{ padding: '10px 14px', fontWeight: 700, color: '#166534' }}>{row.target}</td>
+                              <td style={{ padding: '10px 14px', color: 'var(--text-secondary)' }}>{row.rationale}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                {/* BAGIAN 5: STRATEGI DISTRIBUSI 3 LEVEL */}
+                {(activeSopSectionFilter === 0 || activeSopSectionFilter === 5) && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    <h4 style={{ fontSize: '16px', fontWeight: 800, color: 'var(--navy-900)', margin: 0 }}>
+                      Bagian 5: Rekomendasi Distribusi 3 Level, Cover & Pinned Comment (BAB 5)
+                    </h4>
+
+                    <div className="sop-hooks-three-grid">
+                      <div style={{ border: '1px solid #CBD5E1', borderRadius: '8px', padding: '14px', background: '#FFFFFF' }}>
+                        <span style={{ fontSize: '11px', fontWeight: 800, color: 'var(--primary-600)', textTransform: 'uppercase', display: 'block', marginBottom: '4px' }}>
+                          Level 1: Akun Utama & Golden Hour
+                        </span>
+                        <p style={{ fontSize: '13px', color: 'var(--text-primary)', margin: 0, lineHeight: 1.45 }}>
+                          {sopSevenParts.distributionPlan.level1}
+                        </p>
+                      </div>
+                      <div style={{ border: '1px solid #CBD5E1', borderRadius: '8px', padding: '14px', background: '#FFFFFF' }}>
+                        <span style={{ fontSize: '11px', fontWeight: 800, color: '#92400E', textTransform: 'uppercase', display: 'block', marginBottom: '4px' }}>
+                          Level 2: Clipper & Media Promote
+                        </span>
+                        <p style={{ fontSize: '13px', color: 'var(--text-primary)', margin: 0, lineHeight: 1.45 }}>
+                          {sopSevenParts.distributionPlan.level2}
+                        </p>
+                      </div>
+                      <div style={{ border: '1px solid #CBD5E1', borderRadius: '8px', padding: '14px', background: '#FFFFFF' }}>
+                        <span style={{ fontSize: '11px', fontWeight: 800, color: '#166534', textTransform: 'uppercase', display: 'block', marginBottom: '4px' }}>
+                          Level 3: Komunitas & WhatsApp
+                        </span>
+                        <p style={{ fontSize: '13px', color: 'var(--text-primary)', margin: 0, lineHeight: 1.45 }}>
+                          {sopSevenParts.distributionPlan.level3}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="sop-two-up-grid">
+                      <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '8px', padding: '12px 14px' }}>
+                        <span style={{ fontSize: '11px', fontWeight: 800, color: 'var(--text-secondary)', textTransform: 'uppercase', display: 'block', marginBottom: '4px' }}>
+                          Teks Cover Thumbnail (9:16 Safe Zone)
+                        </span>
+                        <strong style={{ fontSize: '14px', color: 'var(--navy-900)' }}>
+                          {sopSevenParts.distributionPlan.coverThumbnailText}
+                        </strong>
+                      </div>
+                      <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '8px', padding: '12px 14px' }}>
+                        <span style={{ fontSize: '11px', fontWeight: 800, color: 'var(--text-secondary)', textTransform: 'uppercase', display: 'block', marginBottom: '4px' }}>
+                          Draft Pinned Comment Pertama
+                        </span>
+                        <span style={{ fontSize: '13px', color: 'var(--text-primary)', lineHeight: 1.45 }}>
+                          {sopSevenParts.distributionPlan.pinnedCommentText}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* BAGIAN 6: DUA OPSI CAPTION SIAP POSTING */}
+                {(activeSopSectionFilter === 0 || activeSopSectionFilter === 6) && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    <h4 style={{ fontSize: '16px', fontWeight: 800, color: 'var(--navy-900)', margin: 0 }}>
+                      Bagian 6: Caption Siap Posting TikTok & Reels (Beserta Keyword & Hashtag)
+                    </h4>
+
+                    <div className="sop-two-up-grid">
+                      {[
+                        { key: 'capA', title: 'Opsi A: Ringkas & Direct SEO', body: sopSevenParts.captionA },
+                        { key: 'capB', title: 'Opsi B: Storytelling & Pemicu Diskusi', body: sopSevenParts.captionB },
+                      ].map((cap) => (
+                        <div
+                          key={cap.key}
+                          style={{
+                            border: '1px solid #CBD5E1',
+                            borderRadius: '8px',
+                            padding: '14px',
+                            background: '#FFFFFF',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            justifyContent: 'space-between',
+                            gap: '12px',
+                          }}
+                        >
+                          <div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', gap: '8px' }}>
+                              <strong style={{ fontSize: '13px', color: 'var(--navy-900)' }}>{cap.title}</strong>
+                              <button
+                                type="button"
+                                className="no-print"
+                                onClick={() => handleCopyCaptionOption(cap.key, cap.body)}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '5px',
+                                  background: copiedCaptionKey === cap.key ? '#166534' : 'var(--primary-50)',
+                                  color: copiedCaptionKey === cap.key ? '#FFFFFF' : 'var(--primary-600)',
+                                  border: '1px solid var(--primary-600)',
+                                  borderRadius: '6px',
+                                  padding: '6px 12px',
+                                  fontSize: '12px',
+                                  fontWeight: 700,
+                                  cursor: 'pointer',
+                                  minHeight: '44px',
+                                }}
+                              >
+                                {copiedCaptionKey === cap.key ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+                                <span>{copiedCaptionKey === cap.key ? 'Tersalin' : 'Salin Caption'}</span>
+                              </button>
+                            </div>
+                            <pre
+                              style={{
+                                margin: 0,
+                                whiteSpace: 'pre-wrap',
+                                fontFamily: 'var(--font-sans)',
+                                fontSize: '13px',
+                                color: 'var(--text-primary)',
+                                lineHeight: 1.5,
+                                background: '#F8FAFC',
+                                padding: '10px 12px',
+                                borderRadius: '6px',
+                                border: '1px solid #E2E8F0',
+                              }}
+                            >
+                              {cap.body}
+                            </pre>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* BAGIAN 7: DOKUMEN BERKAS UTUH SIAP PRODUKSI */}
+                {(activeSopSectionFilter === 0 || activeSopSectionFilter === 7) && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                      <div>
+                        <h4 style={{ fontSize: '16px', fontWeight: 800, color: 'var(--navy-900)', margin: 0 }}>
+                          Bagian 7: Berkas Dokumen Utuh Siap Produksi & Approval CD
+                        </h4>
+                        <p style={{ fontSize: '12px', color: 'var(--text-secondary)', margin: '3px 0 0' }}>
+                          Gunakan tombol Cetak / Simpan PDF di atas untuk mengekspor lembar produksi ini menjadi berkas PDF bersih.
+                        </p>
+                      </div>
+                    </div>
+
+                    <details className="no-print" style={{ border: '1px solid #CBD5E1', borderRadius: '8px', background: '#F8FAFC', padding: '12px 14px' }}>
+                      <summary style={{ fontSize: '13px', fontWeight: 700, color: 'var(--navy-900)', cursor: 'pointer' }}>
+                        Tampilkan Teks Mentah Dokumen 7 Bagian (Siap Salin / Arsip TXT)
+                      </summary>
+                      <pre
+                        style={{
+                          marginTop: '12px',
+                          whiteSpace: 'pre-wrap',
+                          fontFamily: 'var(--font-sans)',
+                          fontSize: '12.5px',
+                          color: 'var(--text-primary)',
+                          lineHeight: 1.55,
+                          background: '#FFFFFF',
+                          padding: '14px',
+                          borderRadius: '6px',
+                          border: '1px solid #E2E8F0',
+                          maxHeight: '360px',
+                          overflowY: 'auto',
+                        }}
+                      >
+                        {sopSevenParts.fullDocumentText}
+                      </pre>
+                    </details>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </section>
+
+        {/* Panel Daftar Skrip Tersimpan Klien Aktif (Sinkron dengan Kalender & Pipeline) */}
+        <section
+          id="saved-scripts-panel"
+          className="no-print"
+          aria-labelledby="saved-scripts-heading"
+          style={{
+            background: '#FFFFFF',
+            border: '1px solid var(--border)',
+            borderRadius: 'var(--radius-md)',
+            padding: '20px',
+            boxShadow: 'var(--shadow-card)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '14px',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <FolderCheck size={18} color="var(--primary-600)" aria-hidden="true" />
+                <h3 id="saved-scripts-heading" style={{ fontSize: '17px', fontWeight: 800, margin: 0, color: 'var(--navy-900)' }}>
+                  Daftar Skrip & Konten Video Tersimpan ({currentBrand?.name || 'Klien Aktif'})
+                </h3>
+              </div>
+              <p style={{ fontSize: '13px', color: 'var(--text-secondary)', margin: '4px 0 0' }}>
+                Skrip yang kamu simpan langsung muncul di sini sekaligus terdaftar di Pipeline & Kalender tanpa perlu keluar dari halaman Skrip Builder.
+              </p>
+            </div>
+
+            {onNavigateToCalendar && (
+              <button
+                type="button"
+                className="sop-action-btn"
+                onClick={onNavigateToCalendar}
+                style={{
+                  background: '#F8FAFC',
+                  color: 'var(--navy-900)',
+                  borderColor: '#CBD5E1',
+                }}
+              >
+                <ExternalLink size={15} aria-hidden="true" />
+                <span>Buka Kalender Klien</span>
+              </button>
+            )}
+          </div>
+
+          {(() => {
+            const videoScripts = savedCards.filter(
+              (c) => c.format.toLowerCase().includes('video') || (c.notes && c.notes.includes('Hook:'))
+            );
+
+            if (videoScripts.length === 0) {
+              return (
+                <div
+                  style={{
+                    border: '1px dashed #CBD5E1',
+                    borderRadius: '8px',
+                    padding: '24px 18px',
+                    background: '#F8FAFC',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'flex-start',
+                    gap: '10px',
+                  }}
+                >
+                  <strong style={{ fontSize: '14px', color: 'var(--navy-900)' }}>
+                    Belum ada skrip video tersimpan untuk {currentBrand?.name || 'klien ini'}.
+                  </strong>
+                  <p style={{ fontSize: '13px', color: 'var(--text-secondary)', margin: 0, lineHeight: 1.45 }}>
+                    Pilih atau ketik judul konten pada Langkah 01 di atas, lalu klik tombol Simpan Skrip agar naskah tercatat di daftar ini dan di Kalender Produksi.
+                  </p>
+                  <button
+                    type="button"
+                    className="sop-action-btn"
+                    onClick={() => {
+                      const titleInput = document.getElementById('script-builder-title-input');
+                      if (titleInput) {
+                        titleInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        titleInput.focus();
+                      }
+                    }}
+                    style={{
+                      background: 'var(--primary-600)',
+                      color: '#FFFFFF',
+                    }}
+                  >
+                    Isi Judul & Simpan Skrip Pertama
+                  </button>
+                </div>
+              );
+            }
+
+            return (
+              <div className="sop-saved-list-grid">
+                {videoScripts.map((card) => (
+                  <div
+                    key={card.id}
+                    style={{
+                      border: '1px solid #CBD5E1',
+                      borderRadius: '8px',
+                      padding: '14px',
+                      background: '#FFFFFF',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      justifyContent: 'space-between',
+                      gap: '10px',
+                    }}
+                  >
+                    <div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '6px', flexWrap: 'wrap' }}>
+                        <span
+                          style={{
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            padding: '2px 8px',
+                            borderRadius: '4px',
+                            background: 'var(--primary-50)',
+                            color: 'var(--primary-600)',
+                          }}
+                        >
+                          {card.pillar}
+                        </span>
+                        <span
+                          style={{
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            padding: '2px 8px',
+                            borderRadius: '4px',
+                            background: '#F1F5F9',
+                            color: '#334155',
+                            textTransform: 'uppercase',
+                          }}
+                        >
+                          Status: {card.status}
+                        </span>
+                      </div>
+                      <h4 style={{ fontSize: '14px', fontWeight: 800, color: 'var(--navy-900)', margin: '0 0 6px', lineHeight: 1.35 }}>
+                        {card.title}
+                      </h4>
+                      {card.captionSnippet && (
+                        <p style={{ fontSize: '12.5px', color: 'var(--text-secondary)', margin: '0 0 6px', lineHeight: 1.45 }}>
+                          &ldquo;{card.captionSnippet}&rdquo;
+                        </p>
+                      )}
+                      {card.notes && (
+                        <span style={{ fontSize: '11.5px', color: '#475569', display: 'block' }}>
+                          {card.notes}
+                        </span>
+                      )}
+                    </div>
+
+                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', paddingTop: '8px', borderTop: '1px solid var(--border)' }}>
+                      {onOpenCardDetail && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenCardDetail(card)}
+                          style={{
+                            background: 'var(--navy-900)',
+                            color: '#FFFFFF',
+                            border: 'none',
+                            borderRadius: '6px',
+                            padding: '8px 12px',
+                            fontSize: '12px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            minHeight: '44px',
+                          }}
+                        >
+                          Lihat & Edit Naskah
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleCopySavedCardScript(card)}
+                        style={{
+                          background: copiedSavedCardId === card.id ? '#166534' : '#FFFFFF',
+                          color: copiedSavedCardId === card.id ? '#FFFFFF' : 'var(--navy-900)',
+                          border: '1px solid #CBD5E1',
+                          borderRadius: '6px',
+                          padding: '8px 14px',
+                          fontSize: '12px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          minHeight: '44px',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '5px',
+                        }}
+                      >
+                        {copiedSavedCardId === card.id ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+                        <span>{copiedSavedCardId === card.id ? 'Naskah Tersalin' : 'Salin Naskah'}</span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
+        </section>
+        </>
       )}
 
       {/* =========================================================================

@@ -581,8 +581,10 @@ export default function DashboardPage() {
                 <ScriptBuilder
                   currentBrand={currentBrand}
                   brands={brands.filter((b) => b.id !== 'brand-kosong')}
+                  savedCards={brandCards}
                   onSelectBrand={(brandId) => setSelectedBrandId(brandId)}
                   onCreateCard={handleCreateCard}
+                  onOpenCardDetail={(card) => setSelectedCardForDetail(card)}
                   onNavigateToCalendar={() => {
                     setActiveMenu('calendar');
                     setActiveViewMode('calendar');
