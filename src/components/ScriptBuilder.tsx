@@ -124,8 +124,11 @@ const MultipleChoiceSelector: React.FC<MultipleChoiceSelectorProps> = ({
     return [
       {
         value: '',
-        label: 'Serahkan ke AI (Kosongkan kolom ini)',
-        description: 'Biarkan Gemini merancang otomatis sesuai profil klien dan SOP',
+        label:
+          variant === 'dropdown'
+            ? 'Otomatis oleh AI (Sesuai isi brief)'
+            : 'Serahkan ke AI (Kosongkan kolom ini)',
+        description: 'Biarkan Gemini menentukan pilihan paling cocok sesuai profil klien dan SOP',
         badge: 'AI',
       },
       ...mapped,
@@ -323,6 +326,8 @@ interface AiStructuredBeat {
 
 interface AiStructuredSop {
   topicTitle: string;
+  pillar?: string;
+  objective?: 'awareness' | 'engagement' | 'conversion';
   keyword: string;
   targetDuration: string;
   pacingNote: string;
@@ -410,6 +415,58 @@ interface ScriptBuilderProps {
 const FREE_KEY_STORAGE = 'unipic_gemini_free_key_v1';
 const SCRIPT_DRAFTS_STORAGE = 'unipic_script_drafts_v1';
 
+const DEFAULT_FALLBACK_PILLARS = [
+  'Edukasi & Tips',
+  'Problem Solving',
+  'Social Proof & Case Study',
+  'Behind The Scenes',
+  'Promosi & Penawaran',
+];
+
+const PROMO_SIGNAL_RE =
+  /\b(promo|promosi|sales|diskon|potongan|membership|penawaran|booking|bundling|event|harga|hemat|murah|paket|voucher|cashback|slot|kuota|daftar|join|beli|order|trial|gratis|penjualan)\b|\b\d+\s?(rb|ribu|jt|juta|k|%)\b/i;
+
+function normalizeBrandText(value?: string): string {
+  return (value || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+function extractSocialHandle(value?: string): string {
+  if (!value) return '';
+  const cleaned = value
+    .trim()
+    .replace(/^https?:\/\/(www\.)?[^/]+\//i, '')
+    .replace(/[?#].*$/, '')
+    .replace(/^@+/, '')
+    .replace(/\/+$/, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9._]/g, '');
+  return cleaned;
+}
+
+function inferContentPillar(
+  availablePillars: string[],
+  signalText: string,
+  isPromo: boolean
+): string {
+  const pillars = availablePillars.length > 0 ? availablePillars : DEFAULT_FALLBACK_PILLARS;
+  if (isPromo) {
+    const promoPillar = pillars.find((p) =>
+      /promo|sales|membership|penawaran|bundling|booking|paket|produk/i.test(p)
+    );
+    return promoPillar || 'Promosi & Penawaran';
+  }
+  const normalizedSignal = normalizeBrandText(signalText);
+  if (normalizedSignal) {
+    const matched = pillars.find((p) =>
+      normalizeBrandText(p)
+        .split(' ')
+        .some((word) => word.length >= 4 && normalizedSignal.includes(word))
+    );
+    if (matched) return matched;
+  }
+  return pillars[0];
+}
+
 function readDraftSnapshot(cardId: string): ScriptDraftSnapshot | null {
   try {
     const raw = localStorage.getItem(SCRIPT_DRAFTS_STORAGE);
@@ -479,29 +536,45 @@ export const ScriptBuilder: React.FC<ScriptBuilderProps> = ({
   const [editingCardId, setEditingCardId] = useState<string | null>(null);
   const [recalledNotice, setRecalledNotice] = useState<string>('');
 
-  // Brand Context Discovery
+  // Brand Context Discovery (cocokkan ID, nama yang dinormalisasi tanpa tanda baca, atau handle IG)
   const activeBrandProfile: BrandSopProfile | undefined = useMemo(() => {
-    if (!currentBrand?.id) return undefined;
-    return (
-      BRAND_SOP_PROFILES[currentBrand.id] ||
-      Object.values(BRAND_SOP_PROFILES).find(
-        (b) =>
-          b.brandName.toLowerCase().includes(currentBrand.name.toLowerCase()) ||
-          currentBrand.name.toLowerCase().includes(b.brandName.toLowerCase())
-      )
-    );
+    if (!currentBrand?.id && !currentBrand?.name) return undefined;
+    if (currentBrand.id && BRAND_SOP_PROFILES[currentBrand.id]) {
+      return BRAND_SOP_PROFILES[currentBrand.id];
+    }
+    const normCurrentName = normalizeBrandText(currentBrand.name);
+    const currentHandle = extractSocialHandle(currentBrand.socialUrl);
+    return Object.values(BRAND_SOP_PROFILES).find((b) => {
+      const normProfileName = normalizeBrandText(b.brandName);
+      const profileHandle = extractSocialHandle(b.handle);
+      const nameMatch =
+        Boolean(normCurrentName) &&
+        (normProfileName === normCurrentName ||
+          normProfileName.includes(normCurrentName) ||
+          normCurrentName.includes(normProfileName));
+      const handleMatch =
+        Boolean(currentHandle) && Boolean(profileHandle) && currentHandle === profileHandle;
+      return nameMatch || handleMatch;
+    });
   }, [currentBrand]);
+
+  const availablePillars = useMemo(
+    () => activeBrandProfile?.pillars || DEFAULT_FALLBACK_PILLARS,
+    [activeBrandProfile]
+  );
 
   // Pilihan Ganda Relevan Klien & Format (Multiple Choice Recommendations)
   const brandChoices = useMemo(() => {
-    return getBrandFieldChoices(currentBrand?.id || '');
-  }, [currentBrand?.id]);
+    return getBrandFieldChoices(activeBrandProfile?.id || currentBrand?.id || '');
+  }, [activeBrandProfile?.id, currentBrand?.id]);
 
   // Content Brief Form State
   const [title, setTitle] = useState('');
   const [pillar, setPillar] = useState('');
+  const [pillarTouched, setPillarTouched] = useState(false);
   const [targetAudience, setTargetAudience] = useState('');
   const [objective, setObjective] = useState<'awareness' | 'conversion' | 'engagement'>('awareness');
+  const [objectiveTouched, setObjectiveTouched] = useState(false);
   const [targetDuration, setTargetDuration] = useState('15–35 detik (Sweet spot)');
   const [targetKeyword, setTargetKeyword] = useState('');
 
@@ -550,14 +623,15 @@ export const ScriptBuilder: React.FC<ScriptBuilderProps> = ({
     setEditingCardId(null);
     setRecalledNotice('');
     setOutputSourceMode('local');
+    setPillar('');
+    setPillarTouched(false);
+    setObjective('awareness');
+    setObjectiveTouched(false);
   }, [currentBrand?.id]);
 
-  // Saat brand berganti, otomatis sesuaikan pilar dan target audiens jika form masih kosong
+  // Saat brand berganti, otomatis sesuaikan target audiens jika form masih kosong
   useEffect(() => {
     if (activeBrandProfile) {
-      if (!pillar || !activeBrandProfile.pillars.includes(pillar)) {
-        setPillar(activeBrandProfile.pillars[0] || 'Edukasi');
-      }
       if (!targetAudience) {
         setTargetAudience(activeBrandProfile.targetAudience);
       }
@@ -670,7 +744,9 @@ export const ScriptBuilder: React.FC<ScriptBuilderProps> = ({
   const handleLoadPreset = (preset: ScriptPreset) => {
     setTitle(preset.title);
     setPillar(preset.pillar);
+    setPillarTouched(true);
     setObjective(preset.objective);
+    setObjectiveTouched(true);
     setSelectedHookType(preset.hookTypeId);
     setTargetDuration(preset.targetDuration);
     setTargetAudience(preset.targetAudience);
@@ -773,10 +849,28 @@ Status: Siap Review Creative Director (SLA: Maks. 1 Hari Kerja)
       return isGenericAuto ? `[OTOMATIS OLEH AI: ${autoDirective}]` : cleaned;
     };
 
+    const briefSignal = [pillarTouched ? pillar : '', title, aiBriefNotes, ctaAudio].join(' ');
+    const isPromoContent =
+      (objectiveTouched && objective === 'conversion') || PROMO_SIGNAL_RE.test(briefSignal);
+    const effectiveObjective: 'awareness' | 'engagement' | 'conversion' = objectiveTouched
+      ? objective
+      : isPromoContent
+        ? 'conversion'
+        : objective;
+    const effectivePillar =
+      pillarTouched && pillar.trim()
+        ? pillar.trim()
+        : isPromoContent
+          ? inferContentPillar(availablePillars, briefSignal, true)
+          : '';
+
     const resolvedTitle = resolveAiField(
       title,
-      `Rancang 1 ide topik dan judul video paling menarik bagi ${brandAudience} yang selaras dengan Pilar "${pillar || 'Edukasi'}" dan Tujuan ${objective.toUpperCase()}.`
+      `Rancang 1 ide topik dan judul video paling menarik bagi ${brandAudience} yang selaras dengan arahan user, daftar pilar brand (${availablePillars.join(', ')}), dan Tujuan ${effectiveObjective.toUpperCase()}.`
     );
+    const resolvedPillarDirective = effectivePillar
+      ? effectivePillar
+      : `[OTOMATIS OLEH AI: Pilih 1 pilar paling sesuai dengan arahan/isi naskah dari daftar pilar brand: ${availablePillars.join(', ')}. Jangan pakai "Edukasi" bila isinya promo, harga, membership, atau showcase fasilitas.]`;
     const resolvedKeyword = resolveAiField(
       targetKeyword,
       `Tentukan 1 keyword pencarian TikTok/Reels paling relevan untuk ${brandName} lalu terapkan Triple Mention (audio, teks layar, caption).`
@@ -799,7 +893,7 @@ Status: Siap Review Creative Director (SLA: Maks. 1 Hari Kerja)
     );
     const resolvedCta = resolveAiField(
       ctaAudio,
-      `Tulis 1 instruksi CTA tegas yang sesuai tujuan ${objective.toUpperCase()} beserta alasan nyata untuk bertindak.`
+      `Tulis 1 instruksi CTA tegas yang sesuai tujuan ${effectiveObjective.toUpperCase()} beserta alasan nyata untuk bertindak.`
     );
 
     return `# PERAN & IDENTITAS
@@ -831,8 +925,9 @@ Tulis seluruh naskah mengikuti karakter dan batasan brand berikut:
 ${aiBriefNotes.trim() ? `- Arahan Singkat / Ide Mentah User (PRIORITAS UTAMA): ${aiBriefNotes.trim()}\n` : ''}- Judul / Topik: ${resolvedTitle}
 - Platform Utama: TikTok / Instagram Reels (Format Vertikal 9:16)
 - Target Total Durasi: ${targetDuration || '15-35 detik (Sweet spot)'}
-- Kategori / Pilar Konten: ${pillar || 'Edukasi / Tutorial'}
-- Tujuan Konten: ${objective.toUpperCase()}
+- Daftar Pilar Resmi Brand (pilih salah satu untuk field pillar): ${availablePillars.join(' | ')}
+- Kategori / Pilar Konten: ${resolvedPillarDirective}
+- Tujuan Konten: ${effectiveObjective.toUpperCase()}${!objectiveTouched && !isPromoContent ? ' (ubah ke CONVERSION jika naskahmu memuat promo/harga/membership/penawaran, atau ENGAGEMENT jika fokus interaksi)' : ''}
 - Target Audiens Spesifik: ${brandAudience}
 - Keyword SEO (Triple Mention): ${resolvedKeyword}
 - Draft Hook Utama: ${resolvedHook}
@@ -871,9 +966,9 @@ Gunakan patokan minimum modul SOP berikut (dilarang mengarang angka target fikti
 
 # ATURAN KETAT DISTRIBUSI KONTEN (MATRIKS BAB 5.2, 5.3, 5.4)
 ${
-  objective === 'conversion' || /promo|sales|diskon|membership|penawaran|booking|bundling|event/i.test(`${pillar} ${title}`)
-    ? '- STATUS KONTEN INI: PROMOSI / SALES. Wajib tayang di Channel Utama SAJA. Level 2 Clipper = TIDAK, Infiapop = TIDAK, Dagelan = TIDAK (larangan BAB 5.2).'
-    : '- STATUS KONTEN INI: NON-PROMO (Edukasi / Engagement / Awareness). Level 2 Clipper hanya boleh jika tayang minimal 3 jam DAN (WTR >= 40% ATAU >= 10.000 views organik) dengan format asli ber-watermark. Media Promote Infiapop/Dagelan hanya jika ER > 5% di 6 jam pertama, bebas masalah hak cipta, dan atas persetujuan Creative Director (sesuai Matriks BAB 5.2).'
+  isPromoContent || effectiveObjective === 'conversion'
+    ? '- STATUS KONTEN INI: PROMOSI / SALES. Wajib pilih pilar Promosi/Sales, tujuan CONVERSION, dan tayang di Channel Utama SAJA. Level 2 Clipper = TIDAK, Infiapop = TIDAK, Dagelan = TIDAK (larangan BAB 5.2).'
+    : '- STATUS KONTEN INI: NON-PROMO (Edukasi / Engagement / Awareness), kecuali jika isi naskah akhir memuat harga/promo/diskon/membership maka WAJIB ubah status menjadi PROMOSI / SALES (Channel Utama SAJA, Level 2 Clipper/Infiapop/Dagelan = TIDAK). Untuk konten non-promo: Level 2 Clipper hanya boleh jika tayang minimal 3 jam DAN (WTR >= 40% ATAU >= 10.000 views organik) dengan format asli ber-watermark. Media Promote Infiapop/Dagelan hanya jika ER > 5% di 6 jam pertama, bebas masalah hak cipta, dan atas persetujuan Creative Director (sesuai Matriks BAB 5.2).'
 }
 
 ---
@@ -903,7 +998,12 @@ ${FULL_SOP_DOCUMENT_TEXT}
     const handle = activeBrandProfile?.handle || currentBrand?.socialUrl || '@akunbrand';
     const audienceText = targetAudience || activeBrandProfile?.targetAudience || 'Audiens sasaran brand';
     const topicText = title.trim() || brandChoices.titles[0] || 'Topik Konten Utama';
-    const pillarText = pillar || activeBrandProfile?.pillars[0] || 'Edukasi';
+    const localSignalText = `${pillar} ${topicText} ${aiBriefNotes} ${ctaAudio}`;
+    const isPromoOrSales =
+      (objectiveTouched && objective === 'conversion') || PROMO_SIGNAL_RE.test(localSignalText);
+    const localObjective = objectiveTouched ? objective : isPromoOrSales ? 'conversion' : objective;
+    const pillarText =
+      pillar.trim() || inferContentPillar(availablePillars, localSignalText, isPromoOrSales);
     const keywordText = targetKeyword.trim() || brandChoices.keywords[0] || pillarText.toLowerCase();
 
     const hookA = hookPrimary.trim() || hookPrimaryChoices[0] || activeHookMeta.examples[0];
@@ -1012,10 +1112,6 @@ ${FULL_SOP_DOCUMENT_TEXT}
       },
     ];
 
-    const isPromoOrSales =
-      objective === 'conversion' ||
-      /promo|sales|diskon|membership|penawaran|booking|bundling|event/i.test(`${pillarText} ${topicText}`);
-
     const productionDateText = new Date().toISOString().split('T')[0];
     const extraDistributionSummary = isPromoOrSales
       ? 'Channel Utama SAJA (Promo/Sales dilarang ke Clipper, Infiapop, dan Dagelan sesuai BAB 5.2)'
@@ -1027,7 +1123,7 @@ ${FULL_SOP_DOCUMENT_TEXT}
       { component: 'Platform Utama', detail: 'TikTok / Instagram Reels / YouTube Shorts', note: 'Format vertikal 9:16' },
       { component: 'Jenis Hook yang Digunakan', detail: `${activeHookMeta.title} (${activeHookMeta.number})`, note: activeHookMeta.formula },
       { component: 'Target Audiens', detail: audienceText, note: 'Persona spesifik brand' },
-      { component: 'Tujuan Konten', detail: objective.toUpperCase(), note: 'Aturan BAB 1.2: 1 skrip = 1 tujuan' },
+      { component: 'Tujuan Konten', detail: localObjective.toUpperCase(), note: 'Aturan BAB 1.2: 1 skrip = 1 tujuan' },
       { component: 'Target Watch Through Rate (WTR)', detail: '> 40% (pendek) / > 25% (panjang)', note: 'Standar minimum Primary KPI BAB 4.1' },
       { component: 'Target Engagement Rate (ER)', detail: '> 5% (TikTok) / > 3% (Reels)', note: 'Standar minimum Primary KPI BAB 4.1' },
       { component: 'Target Reach & Impression', detail: '3x rata-rata reach normal akun', note: 'Mengacu baseline historis akun' },
@@ -1072,7 +1168,7 @@ ${FULL_SOP_DOCUMENT_TEXT}
     const fullDocumentText = `DOKUMEN PRODUKSI SKRIP VIDEO PENDEK (SOP KONTEN KREATIF v2.0)
 Klien: ${brandName} (${handle})
 Judul: ${topicText}
-Pilar: ${pillarText} | Tujuan: ${objective.toUpperCase()} | Target Durasi: ${targetDuration}
+Pilar: ${pillarText} | Tujuan: ${localObjective.toUpperCase()} | Target Durasi: ${targetDuration}
 Target Audiens: ${audienceText}
 Keyword SEO (Triple Mention): ${keywordText}
 Estimasi Pacing: ${pacingInfo.totalWords} kata (~${pacingInfo.estimatedSeconds} detik, ${pacingInfo.statusLabel})
@@ -1151,6 +1247,7 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
       handle,
       topicText,
       pillarText,
+      localObjective,
       audienceText,
       keywordText,
       hookA,
@@ -1200,6 +1297,9 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
     bodyVisualText,
     seoCheck,
     objective,
+    objectiveTouched,
+    aiBriefNotes,
+    availablePillars,
     targetDuration,
     bridgeEmotion,
     bodyEmotion,
@@ -1218,10 +1318,27 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
       const prodNotes = Array.isArray(aiStructuredSop.approvalSheet?.productionNotes)
         ? aiStructuredSop.approvalSheet.productionNotes
         : [];
+      const aiSignalText = [
+        aiStructuredSop.topicTitle || '',
+        aiStructuredSop.scriptTable?.hook?.audio || '',
+        aiStructuredSop.scriptTable?.body?.audio || '',
+        aiStructuredSop.scriptTable?.cta?.audio || '',
+        aiBriefNotes,
+      ].join(' ');
+      const aiIsPromo =
+        aiStructuredSop.objective === 'conversion' || PROMO_SIGNAL_RE.test(aiSignalText);
+      const aiPillarText =
+        (pillarTouched && pillar.trim()) ||
+        aiStructuredSop.pillar?.trim() ||
+        inferContentPillar(availablePillars, aiSignalText, aiIsPromo);
+      const aiObjectiveText =
+        (objectiveTouched ? objective : aiStructuredSop.objective) ||
+        (aiIsPromo ? 'conversion' : objective);
 
       const aiPlainDoc = `DOKUMEN PRODUKSI SKRIP VIDEO PENDEK (SOP KONTEN KREATIF v2.0 - GEMINI AI)
 Klien: ${sopSevenParts.brandName} (${sopSevenParts.handle})
 Judul: ${aiStructuredSop.topicTitle || sopSevenParts.topicText}
+Pilar: ${aiPillarText} | Tujuan: ${aiObjectiveText.toUpperCase()}
 Keyword SEO: ${aiStructuredSop.keyword || sopSevenParts.keywordText}
 Target Durasi: ${aiStructuredSop.targetDuration || targetDuration} | ${aiStructuredSop.pacingNote || ''}
 
@@ -1299,6 +1416,8 @@ ${prodNotes.map((n) => `- ${n}`).join('\n')}
         brandName: sopSevenParts.brandName,
         handle: sopSevenParts.handle,
         topicText: aiStructuredSop.topicTitle || sopSevenParts.topicText,
+        pillarText: aiPillarText,
+        objectiveText: aiObjectiveText,
         keywordText: aiStructuredSop.keyword || sopSevenParts.keywordText,
         pacingLabel: aiStructuredSop.pacingNote || `${aiStructuredSop.targetDuration || targetDuration}`,
         hookA: aiStructuredSop.hooks?.optionA || sopSevenParts.hookA,
@@ -1369,6 +1488,8 @@ ${prodNotes.map((n) => `- ${n}`).join('\n')}
       brandName: sopSevenParts.brandName,
       handle: sopSevenParts.handle,
       topicText: sopSevenParts.topicText,
+      pillarText: sopSevenParts.pillarText,
+      objectiveText: sopSevenParts.localObjective,
       keywordText: sopSevenParts.keywordText,
       pacingLabel: `${pacingInfo.totalWords} kata (~${pacingInfo.estimatedSeconds} dtk)`,
       hookA: sopSevenParts.hookA,
@@ -1401,6 +1522,12 @@ ${prodNotes.map((n) => `- ${n}`).join('\n')}
     outputSourceMode,
     aiStructuredSop,
     sopSevenParts,
+    availablePillars,
+    pillar,
+    pillarTouched,
+    objective,
+    objectiveTouched,
+    aiBriefNotes,
     targetDuration,
     hookEmotion,
     bridgeVisualText,
@@ -1451,6 +1578,10 @@ ${prodNotes.map((n) => `- ${n}`).join('\n')}
 
   const handleClearForFullAi = () => {
     setTitle('');
+    setPillar('');
+    setPillarTouched(false);
+    setObjective('awareness');
+    setObjectiveTouched(false);
     setTargetKeyword('');
     setHookPrimary('');
     setHookAlt1('');
@@ -1492,8 +1623,10 @@ ${prodNotes.map((n) => `- ${n}`).join('\n')}
     if (snapshot) {
       setTitle(snapshot.title);
       setPillar(snapshot.pillar);
+      setPillarTouched(Boolean(snapshot.pillar));
       setTargetAudience(snapshot.targetAudience);
       setObjective(snapshot.objective);
+      setObjectiveTouched(true);
       setTargetDuration(snapshot.targetDuration);
       setTargetKeyword(snapshot.targetKeyword);
       setSelectedHookType(snapshot.selectedHookType);
@@ -1529,7 +1662,10 @@ ${prodNotes.map((n) => `- ${n}`).join('\n')}
       const ctaMatch = rawCaption.match(/4\.\s*CTA[\s\S]*?Audio\s*\/\s*(?:Dialog\s*\/\s*VO|Lisan):\s*"?([^"\n]+)"?/i);
 
       setTitle(card.title || '');
-      if (card.pillar) setPillar(card.pillar);
+      if (card.pillar) {
+        setPillar(card.pillar);
+        setPillarTouched(true);
+      }
       setHookPrimary(hookMatch?.[1]?.trim() || card.captionSnippet || '');
       setBridgeAudio(bridgeMatch?.[1]?.trim() || '');
       setCtaAudio(ctaMatch?.[1]?.trim() || '');
@@ -1557,6 +1693,18 @@ ${prodNotes.map((n) => `- ${n}`).join('\n')}
   const handleApplyAiToForm = () => {
     if (!aiStructuredSop) return;
     if (aiStructuredSop.topicTitle) setTitle(aiStructuredSop.topicTitle);
+    if (displaySop.pillarText) {
+      setPillar(displaySop.pillarText);
+      setPillarTouched(true);
+    }
+    if (
+      aiStructuredSop.objective === 'awareness' ||
+      aiStructuredSop.objective === 'engagement' ||
+      aiStructuredSop.objective === 'conversion'
+    ) {
+      setObjective(aiStructuredSop.objective);
+      setObjectiveTouched(true);
+    }
     if (aiStructuredSop.keyword) setTargetKeyword(aiStructuredSop.keyword);
     if (aiStructuredSop.targetDuration) setTargetDuration(aiStructuredSop.targetDuration);
     if (aiStructuredSop.hooks?.optionA) setHookPrimary(aiStructuredSop.hooks.optionA);
@@ -1610,9 +1758,21 @@ ${prodNotes.map((n) => `- ${n}`).join('\n')}
         return;
       }
       const usedModel = data.model || 'gemini';
-      setAiStructuredSop(data.structured || null);
+      const structuredData = (data.structured || null) as AiStructuredSop | null;
+      setAiStructuredSop(structuredData);
       setAiGeneratedOutput(data.output || '');
       setAiUsedModel(usedModel);
+      if (structuredData?.pillar?.trim() && (!pillarTouched || !pillar.trim())) {
+        setPillar(structuredData.pillar.trim());
+      }
+      if (
+        !objectiveTouched &&
+        (structuredData?.objective === 'awareness' ||
+          structuredData?.objective === 'engagement' ||
+          structuredData?.objective === 'conversion')
+      ) {
+        setObjective(structuredData.objective);
+      }
       setAiGeneratedAt(
         new Date().toLocaleTimeString('id-ID', {
           hour: '2-digit',
@@ -1714,12 +1874,24 @@ ${prodNotes.map((n) => `- ${n}`).join('\n')}
       return;
     }
 
+    const resolvedPillar =
+      (outputSourceMode === 'ai' ? displaySop.pillarText : pillar.trim() || sopSevenParts.pillarText) ||
+      availablePillars[0] ||
+      'Umum';
+    const resolvedObjective =
+      outputSourceMode === 'ai' &&
+      (displaySop.objectiveText === 'awareness' ||
+        displaySop.objectiveText === 'engagement' ||
+        displaySop.objectiveText === 'conversion')
+        ? displaySop.objectiveText
+        : objective;
+
     const scriptText = activeFullOutputText;
     const snapshot: ScriptDraftSnapshot = {
       title: resolvedTitle,
-      pillar: pillar || 'Edukasi',
+      pillar: resolvedPillar,
       targetAudience,
-      objective,
+      objective: resolvedObjective,
       targetDuration,
       targetKeyword,
       selectedHookType,
@@ -1751,7 +1923,7 @@ ${prodNotes.map((n) => `- ${n}`).join('\n')}
       const updatedCard: ContentCardItem = {
         ...existingCard,
         title: resolvedTitle,
-        pillar: pillar || existingCard.pillar || 'Edukasi',
+        pillar: resolvedPillar || existingCard.pillar || availablePillars[0] || 'Umum',
         caption: scriptText,
         captionSnippet: displaySop.hookA.slice(0, 140),
         notes: `SOP 7 Bagian (${outputSourceMode === 'ai' ? `Gemini AI: ${aiUsedModel}` : 'Generator Lokal'}). Hook: ${activeHookMeta.title} (${activeHookMeta.number}). Pacing: ${displaySop.pacingLabel}. QC: ${displaySop.qcPassTotal}/${displaySop.qcEvaluations.length}.`,
@@ -1768,7 +1940,7 @@ ${prodNotes.map((n) => `- ${n}`).join('\n')}
         week: 'Week 1',
         format: 'Video',
         platform: 'TikTok & Reels',
-        pillar: pillar || 'Edukasi',
+        pillar: resolvedPillar,
         caption: scriptText,
         captionSnippet: displaySop.hookA.slice(0, 140),
         notes: `SOP 7 Bagian (${outputSourceMode === 'ai' ? `Gemini AI: ${aiUsedModel}` : 'Generator Lokal'}). Hook: ${activeHookMeta.title} (${activeHookMeta.number}). Pacing: ${displaySop.pacingLabel}. QC: ${displaySop.qcPassTotal}/${displaySop.qcEvaluations.length}.`,
@@ -2313,19 +2485,15 @@ ${prodNotes.map((n) => `- ${n}`).join('\n')}
                       </span>
                       <MultipleChoiceSelector
                         variant="dropdown"
+                        allowAiAuto={true}
                         sheetTitle="Pilih Pilar Konten (SOP BAB 7)"
-                        placeholder="Pilih pilar konten"
-                        options={
-                          activeBrandProfile?.pillars || [
-                            'Edukasi & Tips',
-                            'Problem Solving',
-                            'Social Proof & Case Study',
-                            'Behind The Scenes',
-                            'Promosi & Penawaran',
-                          ]
-                        }
+                        placeholder="Otomatis oleh AI (Sesuai isi brief)"
+                        options={availablePillars}
                         selectedValue={pillar}
-                        onSelect={(val) => setPillar(val)}
+                        onSelect={(val) => {
+                          setPillar(val);
+                          setPillarTouched(Boolean(val));
+                        }}
                       />
                     </div>
 
@@ -2338,7 +2506,10 @@ ${prodNotes.map((n) => `- ${n}`).join('\n')}
                           <button
                             key={obj}
                             type="button"
-                            onClick={() => setObjective(obj)}
+                            onClick={() => {
+                              setObjective(obj);
+                              setObjectiveTouched(true);
+                            }}
                             style={{
                               flex: 1,
                               padding: '8px 6px',
@@ -3635,8 +3806,8 @@ ${prodNotes.map((n) => `- ${n}`).join('\n')}
                 </h3>
                 <p style={{ fontSize: '13px', color: '#CBD5E1', margin: '4px 0 0', maxWidth: '720px', lineHeight: 1.45 }}>
                   {displaySop.isAiStructured
-                    ? `Disusun otomatis oleh Gemini AI (${aiUsedModel}) mengikuti SOP v2.0. Keyword SEO: "${displaySop.keywordText}".`
-                    : 'Preview 7 bagian lokal dari pilihan form dan profil klien. Klik Generate Variasi Gemini AI atau Generate Naskah Lokal SOP agar siap disimpan dan dicetak PDF.'}
+                    ? `Disusun otomatis oleh Gemini AI (${aiUsedModel}) mengikuti SOP v2.0. Pilar: ${displaySop.pillarText} | Tujuan: ${displaySop.objectiveText.toUpperCase()} | Keyword SEO: "${displaySop.keywordText}".`
+                    : `Preview 7 bagian lokal (Pilar: ${displaySop.pillarText}). Klik Generate Variasi Gemini AI atau Generate Naskah Lokal SOP agar siap disimpan dan dicetak PDF.`}
                 </p>
               </div>
 

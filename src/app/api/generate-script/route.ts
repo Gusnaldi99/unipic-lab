@@ -45,6 +45,16 @@ const SOP_SEVEN_PARTS_SCHEMA = {
   type: 'object',
   properties: {
     topicTitle: { type: 'string', description: 'Judul konten video pendek yang spesifik.' },
+    pillar: {
+      type: 'string',
+      description:
+        'Pilar konten yang paling cocok dengan isi naskah (pilih dari daftar pilar brand; wajib pilar Promosi/Sales bila isi naskah membahas harga, diskon, membership, atau penawaran).',
+    },
+    objective: {
+      type: 'string',
+      enum: ['awareness', 'engagement', 'conversion'],
+      description: 'Tujuan konten utama: awareness, engagement, atau conversion (wajib conversion bila promo/harga/sales).',
+    },
     keyword: { type: 'string', description: 'Keyword utama SEO Triple Mention.' },
     targetDuration: { type: 'string', description: 'Target durasi video, misal 28 detik.' },
     pacingNote: { type: 'string', description: 'Estimasi jumlah kata dan pacing kata per detik.' },
@@ -129,6 +139,8 @@ const SOP_SEVEN_PARTS_SCHEMA = {
   },
   required: [
     'topicTitle',
+    'pillar',
+    'objective',
     'keyword',
     'targetDuration',
     'pacingNote',
