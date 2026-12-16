@@ -22,6 +22,118 @@ interface InteractionResponse {
   };
 }
 
+const BEAT_SCHEMA = {
+  type: 'object',
+  properties: {
+    duration: { type: 'string' },
+    visual: { type: 'string' },
+    audio: { type: 'string' },
+    emotion: { type: 'string' },
+  },
+  required: ['duration', 'visual', 'audio', 'emotion'],
+};
+
+const SOP_SEVEN_PARTS_SCHEMA = {
+  type: 'object',
+  properties: {
+    topicTitle: { type: 'string', description: 'Judul konten video pendek yang spesifik.' },
+    keyword: { type: 'string', description: 'Keyword utama SEO Triple Mention.' },
+    targetDuration: { type: 'string', description: 'Target durasi video, misal 28 detik.' },
+    pacingNote: { type: 'string', description: 'Estimasi jumlah kata dan pacing kata per detik.' },
+    hooks: {
+      type: 'object',
+      properties: {
+        optionA: { type: 'string', description: 'Pilihan Hook Utama (terbaik).' },
+        optionB: { type: 'string', description: 'Alternatif Hook B untuk uji A/B.' },
+        optionC: { type: 'string', description: 'Alternatif Hook C sudut pandang cadangan.' },
+        retentionReason: { type: 'string', description: 'Alasan psikologis retensi 3 detik awal untuk Hook A.' },
+      },
+      required: ['optionA', 'optionB', 'optionC', 'retentionReason'],
+    },
+    scriptTable: {
+      type: 'object',
+      properties: {
+        hook: BEAT_SCHEMA,
+        bridge: BEAT_SCHEMA,
+        body: BEAT_SCHEMA,
+        cta: BEAT_SCHEMA,
+      },
+      required: ['hook', 'bridge', 'body', 'cta'],
+    },
+    qcEvaluations: {
+      type: 'array',
+      description: 'Daftar evaluasi QC SOP BAB 3.3 (12 sampai 20 item).',
+      items: {
+        type: 'object',
+        properties: {
+          code: { type: 'string' },
+          label: { type: 'string' },
+          passed: { type: 'boolean' },
+          note: { type: 'string' },
+        },
+        required: ['code', 'label', 'passed', 'note'],
+      },
+    },
+    kpiRows: {
+      type: 'array',
+      description: '11 baris tabel pengisian KPI Sebelum Produksi format BAB 4.2.',
+      items: {
+        type: 'object',
+        properties: {
+          component: { type: 'string' },
+          detail: { type: 'string' },
+          note: { type: 'string' },
+        },
+        required: ['component', 'detail', 'note'],
+      },
+    },
+    distributionPlan: {
+      type: 'object',
+      properties: {
+        level1: { type: 'string' },
+        level2: { type: 'string' },
+        level3: { type: 'string' },
+        coverThumbnailText: { type: 'string' },
+        pinnedCommentText: { type: 'string' },
+      },
+      required: ['level1', 'level2', 'level3', 'coverThumbnailText', 'pinnedCommentText'],
+    },
+    captions: {
+      type: 'object',
+      properties: {
+        optionA: { type: 'string', description: 'Caption Opsi A ringkas + 3-5 hashtag relevan.' },
+        optionB: { type: 'string', description: 'Caption Opsi B storytelling/interaktif + 3-5 hashtag relevan.' },
+      },
+      required: ['optionA', 'optionB'],
+    },
+    approvalSheet: {
+      type: 'object',
+      properties: {
+        statusSummary: { type: 'string' },
+        revisionRule: { type: 'string' },
+        productionNotes: {
+          type: 'array',
+          items: { type: 'string' },
+        },
+      },
+      required: ['statusSummary', 'revisionRule', 'productionNotes'],
+    },
+  },
+  required: [
+    'topicTitle',
+    'keyword',
+    'targetDuration',
+    'pacingNote',
+    'hooks',
+    'scriptTable',
+    'qcEvaluations',
+    'kpiRows',
+    'distributionPlan',
+    'captions',
+    'approvalSheet',
+  ],
+};
+
 function extractInteractionText(data: InteractionResponse): string {
   if (typeof data.output_text === 'string' && data.output_text.trim()) {
     return data.output_text.trim();
@@ -42,6 +154,54 @@ function extractInteractionText(data: InteractionResponse): string {
   return chunks.join('\n').trim();
 }
 
+function sanitizeText(val: string): string {
+  return val
+    .replace(/\s*\u2014\s*/g, ': ')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .trim();
+}
+
+function sanitizeDeep(value: unknown): unknown {
+  if (typeof value === 'string') return sanitizeText(value);
+  if (Array.isArray(value)) return value.map(sanitizeDeep);
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) {
+      out[k] = sanitizeDeep(v);
+    }
+    return out;
+  }
+  return value;
+}
+
+function tryParseJson(raw: string): Record<string, unknown> | null {
+  const trimmed = raw.trim();
+  const unfenced = trimmed
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  try {
+    const parsed = JSON.parse(unfenced);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return sanitizeDeep(parsed) as Record<string, unknown>;
+    }
+  } catch {
+    const firstBrace = unfenced.indexOf('{');
+    const lastBrace = unfenced.lastIndexOf('}');
+    if (firstBrace >= 0 && lastBrace > firstBrace) {
+      try {
+        const parsed = JSON.parse(unfenced.slice(firstBrace, lastBrace + 1));
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          return sanitizeDeep(parsed) as Record<string, unknown>;
+        }
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
 export async function GET() {
   return NextResponse.json({
     configured: Boolean(process.env.GEMINI_API_KEY?.trim()),
@@ -49,7 +209,7 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
-  let body: { prompt?: unknown; apiKey?: unknown };
+  let body: { prompt?: unknown; apiKey?: unknown; structured?: unknown };
   try {
     body = await req.json();
   } catch {
@@ -61,6 +221,7 @@ export async function POST(req: NextRequest) {
 
   const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
   const clientKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
+  const wantStructured = body.structured !== false;
   const resolvedKey = clientKey || process.env.GEMINI_API_KEY?.trim() || '';
 
   if (!resolvedKey) {
@@ -84,6 +245,19 @@ export async function POST(req: NextRequest) {
 
   for (const model of CANDIDATE_MODELS) {
     try {
+      const payload: Record<string, unknown> = {
+        model,
+        input: prompt,
+        store: false,
+      };
+      if (wantStructured) {
+        payload.response_format = {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: SOP_SEVEN_PARTS_SCHEMA,
+        };
+      }
+
       const res = await fetch(GEMINI_INTERACTIONS_URL, {
         method: 'POST',
         headers: {
@@ -91,11 +265,7 @@ export async function POST(req: NextRequest) {
           'x-goog-api-key': resolvedKey,
           'Api-Revision': '2026-05-20',
         },
-        body: JSON.stringify({
-          model,
-          input: prompt,
-          store: false,
-        }),
+        body: JSON.stringify(payload),
       });
 
       const data = (await res.json().catch(() => ({}))) as InteractionResponse;
@@ -103,7 +273,6 @@ export async function POST(req: NextRequest) {
       if (!res.ok) {
         const msg = data?.error?.message || `HTTP ${res.status}`;
         lastError = msg;
-        // Fallback ke model berikutnya hanya jika model tidak ditemukan atau belum tersedia pada tier key tersebut.
         if (res.status === 404 || /model|not found|unsupported/i.test(msg)) {
           continue;
         }
@@ -115,7 +284,7 @@ export async function POST(req: NextRequest) {
         }
         if (res.status === 429) {
           return NextResponse.json(
-            { error: 'Batas kuota menit/harian Free Tier Gemini sedang penuh. Tunggu sebentar atau gunakan Output Lokal SOP yang sudah tampil.' },
+            { error: 'Batas kuota menit/harian Free Tier Gemini sedang penuh. Tunggu sebentar atau gunakan Generate Naskah Lokal SOP.' },
             { status: 429 }
           );
         }
@@ -128,11 +297,12 @@ export async function POST(req: NextRequest) {
         continue;
       }
 
-      // Bersihkan em dash agar selaras dengan standar SOP v2.0 dan aturan copywriting.
-      const cleanedText = rawText.replace(/\s*\u2014\s*/g, ': ');
+      const structured = wantStructured ? tryParseJson(rawText) : null;
+      const cleanedText = sanitizeText(rawText);
 
       return NextResponse.json({
         output: cleanedText,
+        structured,
         model,
       });
     } catch (err) {

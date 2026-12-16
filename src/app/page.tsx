@@ -260,7 +260,7 @@ export default function DashboardPage() {
       c.id === cardWithAudit.id ? cardWithAudit : c
     );
     saveCardsAndSync(updatedList);
-    setSelectedCardForDetail(cardWithAudit);
+    setSelectedCardForDetail((prev) => (prev?.id === cardWithAudit.id ? cardWithAudit : prev));
     upsertCardToSupabase(cardWithAudit);
   };
 
@@ -584,6 +584,7 @@ export default function DashboardPage() {
                   savedCards={brandCards}
                   onSelectBrand={(brandId) => setSelectedBrandId(brandId)}
                   onCreateCard={handleCreateCard}
+                  onUpdateCard={handleUpdateCard}
                   onOpenCardDetail={(card) => setSelectedCardForDetail(card)}
                   onNavigateToCalendar={() => {
                     setActiveMenu('calendar');

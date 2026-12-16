@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   FileText,
   BookOpen,
@@ -31,6 +32,7 @@ import {
   KeyRound,
   FolderCheck,
   ExternalLink,
+  X,
 } from 'lucide-react';
 import {
   HOOK_CATEGORIES,
@@ -61,133 +63,338 @@ import {
 import { FULL_SOP_DOCUMENT_TEXT } from '@/data/sopContentGuide';
 import { BrandProfile, ContentCardItem } from '@/types/dashboard';
 
+type ChoiceOption =
+  | string
+  | {
+      value: string;
+      label: string;
+      description?: string;
+      badge?: string;
+    };
+
 interface MultipleChoiceSelectorProps {
-  options: string[];
+  options: ChoiceOption[];
   selectedValue: string;
   onSelect: (val: string) => void;
   layout?: 'pills' | 'stack';
-  badgePrefix?: string;
+  variant?: 'dropdown' | 'text';
+  triggerLabel?: string;
+  placeholder?: string;
+  sheetTitle?: string;
+  align?: 'left' | 'right';
+  allowAiAuto?: boolean;
 }
 
-/**
- * Komponen Pilihan Ganda Interaktif untuk mengisi form skrip video secara relevan & instan
- */
 const MultipleChoiceSelector: React.FC<MultipleChoiceSelectorProps> = ({
   options,
   selectedValue,
   onSelect,
-  layout = 'stack',
+  variant = 'dropdown',
+  triggerLabel,
+  placeholder = 'Pilih opsi',
+  sheetTitle = 'Pilih Opsi',
+  align,
+  allowAiAuto,
 }) => {
-  if (!options || options.length === 0) return null;
+  const [isOpen, setIsOpen] = useState(false);
+  const [isMobile, setIsMobile] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const showAiAutoOption = allowAiAuto ?? variant === 'text';
 
-  if (layout === 'pills') {
-    return (
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', margin: '4px 0 6px' }}>
-        {options.map((opt, i) => {
-          const isSelected = selectedValue.trim().toLowerCase() === opt.trim().toLowerCase();
-          return (
-            <button
-              key={i}
-              type="button"
-              onClick={() => onSelect(opt)}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                padding: '6px 12px',
-                borderRadius: '20px',
-                border: isSelected ? '1.5px solid var(--primary-600)' : '1px solid #CBD5E1',
-                background: isSelected ? 'var(--primary-50)' : '#F8FAFC',
-                color: isSelected ? 'var(--primary-700)' : '#1E293B',
-                fontSize: '13px',
-                fontWeight: isSelected ? 700 : 500,
-                cursor: 'pointer',
-                transition: 'all 0.15s ease',
-                minHeight: '34px',
-              }}
-            >
-              {isSelected ? (
-                <Check size={13} color="var(--primary-600)" strokeWidth={3} />
-              ) : (
-                <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#94A3B8' }} />
-              )}
-              <span>{opt}</span>
-            </button>
-          );
-        })}
-      </div>
+  const normalizedOptions = useMemo(() => {
+    const letters = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I'];
+    const mapped = (options || []).map((opt, idx) =>
+      typeof opt === 'string'
+        ? {
+            value: opt,
+            label: opt,
+            description: undefined,
+            badge: letters[idx] || `${idx + 1}`,
+          }
+        : {
+            value: opt.value,
+            label: opt.label,
+            description: opt.description,
+            badge: opt.badge || letters[idx] || `${idx + 1}`,
+          }
     );
-  }
+    if (!showAiAutoOption) return mapped;
+    return [
+      {
+        value: '',
+        label: 'Serahkan ke AI (Kosongkan kolom ini)',
+        description: 'Biarkan Gemini merancang otomatis sesuai profil klien dan SOP',
+        badge: 'AI',
+      },
+      ...mapped,
+    ];
+  }, [options, showAiAutoOption]);
 
-  // Stack layout: format pilihan ganda [A], [B], [C], [D]
-  const letters = ['A', 'B', 'C', 'D', 'E', 'F'];
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 768px)');
+    const sync = () => setIsMobile(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setIsOpen(false);
+        triggerRef.current?.focus();
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        const items = listRef.current?.querySelectorAll<HTMLButtonElement>('button[role="option"]');
+        if (!items || items.length === 0) return;
+        e.preventDefault();
+        const currentIndex = Array.from(items).findIndex((el) => el === document.activeElement);
+        const nextIndex =
+          e.key === 'ArrowDown'
+            ? (currentIndex + 1 + items.length) % items.length
+            : (currentIndex - 1 + items.length) % items.length;
+        items[nextIndex]?.focus();
+      }
+    };
+
+    const handlePointerDown = (e: MouseEvent) => {
+      if (!isMobile && rootRef.current && !rootRef.current.contains(e.target as Node)) {
+        setIsOpen(false);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('mousedown', handlePointerDown);
+
+    // Kunci scroll halaman latar saat Bottom Sheet mobile terbuka.
+    const prevOverflow = document.body.style.overflow;
+    if (isMobile) {
+      document.body.style.overflow = 'hidden';
+    }
+
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('mousedown', handlePointerDown);
+      if (isMobile) {
+        document.body.style.overflow = prevOverflow;
+      }
+    };
+  }, [isOpen, isMobile]);
+
+  if (normalizedOptions.length === 0) return null;
+
+  const selectedOption = normalizedOptions.find(
+    (opt) => opt.value.trim().toLowerCase() === selectedValue.trim().toLowerCase()
+  );
+  const resolvedAlign = align ?? (variant === 'text' ? 'right' : 'left');
+  const displayText =
+    variant === 'text'
+      ? `${triggerLabel || 'Pilih opsi'} (${normalizedOptions.length})`
+      : selectedOption?.label || selectedValue.trim() || triggerLabel || placeholder;
+  const isPlaceholder = variant === 'dropdown' && !selectedOption && !selectedValue.trim();
+
+  const handleChoose = (val: string) => {
+    onSelect(val);
+    setIsOpen(false);
+    triggerRef.current?.focus();
+  };
+
+  const renderOptionButtons = () =>
+    normalizedOptions.map((opt, idx) => {
+      const isSelected = opt.value.trim().toLowerCase() === selectedValue.trim().toLowerCase();
+      return (
+        <button
+          key={`${opt.value}-${idx}`}
+          type="button"
+          role="option"
+          aria-selected={isSelected}
+          className={`choice-option-item ${isSelected ? 'is-selected' : ''}`}
+          onClick={() => handleChoose(opt.value)}
+        >
+          <span className="choice-option-badge" aria-hidden="true">
+            {isSelected ? <Check size={12} strokeWidth={3} /> : opt.badge}
+          </span>
+          <span className="choice-option-content">
+            <span>{opt.label}</span>
+            {opt.description && <span className="choice-option-sub">{opt.description}</span>}
+          </span>
+        </button>
+      );
+    });
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', margin: '4px 0 6px' }}>
-      {options.map((opt, i) => {
-        const isSelected = selectedValue.trim() === opt.trim();
-        const letter = letters[i] || `${i + 1}`;
-        return (
-          <div
-            key={i}
-            onClick={() => onSelect(opt)}
-            role="button"
-            tabIndex={0}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                onSelect(opt);
-              }
-            }}
-            style={{
-              display: 'flex',
-              alignItems: 'flex-start',
-              gap: '10px',
-              padding: '8px 12px',
-              borderRadius: '8px',
-              border: isSelected ? '1.5px solid var(--primary-600)' : '1px solid #E2E8F0',
-              background: isSelected ? 'var(--primary-50)' : '#FAFAFC',
-              cursor: 'pointer',
-              transition: 'all 0.12s ease',
-              textAlign: 'left',
-              minHeight: '38px',
-            }}
-          >
-            <span
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                minWidth: '22px',
-                height: '22px',
-                borderRadius: '50%',
-                background: isSelected ? 'var(--primary-600)' : '#E2E8F0',
-                color: isSelected ? '#FFFFFF' : '#334155',
-                fontSize: '11px',
-                fontWeight: 800,
-                flexShrink: 0,
-                marginTop: '1px',
-              }}
-            >
-              {isSelected ? <Check size={12} strokeWidth={3} /> : letter}
-            </span>
-            <span
-              style={{
-                fontSize: '13px',
-                color: isSelected ? 'var(--navy-900)' : '#1E293B',
-                fontWeight: isSelected ? 600 : 400,
-                lineHeight: 1.4,
-                flex: 1,
-              }}
-            >
-              {opt}
+    <div
+      ref={rootRef}
+      className={`choice-selector-root ${variant === 'dropdown' ? 'is-block' : ''}`}
+    >
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-haspopup="listbox"
+        aria-expanded={isOpen}
+        onClick={() => setIsOpen((prev) => !prev)}
+        className={`choice-trigger-btn ${
+          variant === 'text' ? 'choice-trigger-text' : 'choice-trigger-dropdown'
+        } ${isOpen ? 'is-open' : ''}`}
+      >
+        <span className={`choice-trigger-label ${isPlaceholder ? 'is-placeholder' : ''}`}>
+          {displayText}
+        </span>
+        <ChevronDown size={16} className="choice-trigger-chevron" aria-hidden="true" />
+      </button>
+
+      {isOpen && !isMobile && (
+        <div
+          className={`choice-popover ${resolvedAlign === 'right' ? 'align-right' : ''} ${
+            variant === 'dropdown' ? 'is-full-width' : ''
+          }`}
+          role="listbox"
+          aria-label={sheetTitle}
+        >
+          <div className="choice-popover-header">
+            <span>{sheetTitle}</span>
+            <span style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>
+              {normalizedOptions.length} opsi
             </span>
           </div>
-        );
-      })}
+          <div ref={listRef} className="choice-options-list">
+            {renderOptionButtons()}
+          </div>
+        </div>
+      )}
+
+      {isOpen &&
+        isMobile &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="choice-sheet-backdrop"
+            role="presentation"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) {
+                setIsOpen(false);
+                triggerRef.current?.focus();
+              }
+            }}
+          >
+            <div
+              className="choice-sheet-panel"
+              role="dialog"
+              aria-modal="true"
+              aria-label={sheetTitle}
+            >
+              <div className="choice-sheet-handle" aria-hidden="true" />
+              <div className="choice-sheet-header">
+                <h4 className="choice-sheet-title">{sheetTitle}</h4>
+                <button
+                  type="button"
+                  className="choice-sheet-close"
+                  aria-label="Tutup pilihan"
+                  onClick={() => {
+                    setIsOpen(false);
+                    triggerRef.current?.focus();
+                  }}
+                >
+                  <X size={18} aria-hidden="true" />
+                </button>
+              </div>
+              <div ref={listRef} className="choice-sheet-body" role="listbox" aria-label={sheetTitle}>
+                {renderOptionButtons()}
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };
 
+
+interface AiStructuredBeat {
+  duration: string;
+  visual: string;
+  audio: string;
+  emotion: string;
+}
+
+interface AiStructuredSop {
+  topicTitle: string;
+  keyword: string;
+  targetDuration: string;
+  pacingNote: string;
+  hooks: {
+    optionA: string;
+    optionB: string;
+    optionC: string;
+    retentionReason: string;
+  };
+  scriptTable: {
+    hook: AiStructuredBeat;
+    bridge: AiStructuredBeat;
+    body: AiStructuredBeat;
+    cta: AiStructuredBeat;
+  };
+  qcEvaluations: {
+    code: string;
+    label: string;
+    passed: boolean;
+    note: string;
+  }[];
+  kpiRows: {
+    component: string;
+    detail: string;
+    note: string;
+  }[];
+  distributionPlan: {
+    level1: string;
+    level2: string;
+    level3: string;
+    coverThumbnailText: string;
+    pinnedCommentText: string;
+  };
+  captions: {
+    optionA: string;
+    optionB: string;
+  };
+  approvalSheet: {
+    statusSummary: string;
+    revisionRule: string;
+    productionNotes: string[];
+  };
+}
+
+interface ScriptDraftSnapshot {
+  title: string;
+  pillar: string;
+  targetAudience: string;
+  objective: 'awareness' | 'conversion' | 'engagement';
+  targetDuration: string;
+  targetKeyword: string;
+  selectedHookType: string;
+  hookPrimary: string;
+  hookAlt1: string;
+  hookAlt2: string;
+  hookVisualText: string;
+  hookEmotion: string;
+  bridgeVisualText: string;
+  bridgeAudio: string;
+  bridgeEmotion: string;
+  bodyVisualText: string;
+  bodyAudio: string;
+  bodyEmotion: string;
+  ctaVisualText: string;
+  ctaAudio: string;
+  ctaEmotion: string;
+  aiBriefNotes: string;
+  aiGeneratedOutput: string;
+  aiStructuredSop?: AiStructuredSop | null;
+  aiUsedModel: string;
+  outputSourceMode: 'local' | 'ai';
+}
 
 interface ScriptBuilderProps {
   currentBrand: BrandProfile;
@@ -195,11 +402,35 @@ interface ScriptBuilderProps {
   savedCards?: ContentCardItem[];
   onSelectBrand?: (brandId: string) => void;
   onCreateCard?: (newCard: ContentCardItem) => void;
+  onUpdateCard?: (updatedCard: ContentCardItem) => void;
   onOpenCardDetail?: (card: ContentCardItem) => void;
   onNavigateToCalendar?: () => void;
 }
 
 const FREE_KEY_STORAGE = 'unipic_gemini_free_key_v1';
+const SCRIPT_DRAFTS_STORAGE = 'unipic_script_drafts_v1';
+
+function readDraftSnapshot(cardId: string): ScriptDraftSnapshot | null {
+  try {
+    const raw = localStorage.getItem(SCRIPT_DRAFTS_STORAGE);
+    if (!raw) return null;
+    const map = JSON.parse(raw) as Record<string, ScriptDraftSnapshot>;
+    return map?.[cardId] || null;
+  } catch {
+    return null;
+  }
+}
+
+function writeDraftSnapshot(cardId: string, snapshot: ScriptDraftSnapshot): void {
+  try {
+    const raw = localStorage.getItem(SCRIPT_DRAFTS_STORAGE);
+    const map = raw ? (JSON.parse(raw) as Record<string, ScriptDraftSnapshot>) : {};
+    map[cardId] = snapshot;
+    localStorage.setItem(SCRIPT_DRAFTS_STORAGE, JSON.stringify(map));
+  } catch {
+    // Abaikan jika kapasitas localStorage penuh.
+  }
+}
 
 export const ScriptBuilder: React.FC<ScriptBuilderProps> = ({
   currentBrand,
@@ -207,6 +438,7 @@ export const ScriptBuilder: React.FC<ScriptBuilderProps> = ({
   savedCards = [],
   onSelectBrand,
   onCreateCard,
+  onUpdateCard,
   onOpenCardDetail,
   onNavigateToCalendar,
 }) => {
@@ -237,7 +469,15 @@ export const ScriptBuilder: React.FC<ScriptBuilderProps> = ({
   const [aiLoading, setAiLoading] = useState<boolean>(false);
   const [aiError, setAiError] = useState<string>('');
   const [aiGeneratedOutput, setAiGeneratedOutput] = useState<string>('');
+  const [aiStructuredSop, setAiStructuredSop] = useState<AiStructuredSop | null>(null);
   const [aiUsedModel, setAiUsedModel] = useState<string>('');
+  const [aiGeneratedAt, setAiGeneratedAt] = useState<string>('');
+  const [aiBriefNotes, setAiBriefNotes] = useState<string>('');
+  const [fullAiModeNotice, setFullAiModeNotice] = useState<string>('');
+  const [isScriptGenerated, setIsScriptGenerated] = useState<boolean>(false);
+  const [generatedSourceLabel, setGeneratedSourceLabel] = useState<string>('');
+  const [editingCardId, setEditingCardId] = useState<string | null>(null);
+  const [recalledNotice, setRecalledNotice] = useState<string>('');
 
   // Brand Context Discovery
   const activeBrandProfile: BrandSopProfile | undefined = useMemo(() => {
@@ -299,6 +539,18 @@ export const ScriptBuilder: React.FC<ScriptBuilderProps> = ({
     voice: 1,
     pull: 2,
   });
+
+  // Saat brand berganti, reset status generate dan draf aktif agar tidak salah simpan lintas klien.
+  useEffect(() => {
+    setIsScriptGenerated(false);
+    setGeneratedSourceLabel('');
+    setAiGeneratedOutput('');
+    setAiStructuredSop(null);
+    setAiGeneratedAt('');
+    setEditingCardId(null);
+    setRecalledNotice('');
+    setOutputSourceMode('local');
+  }, [currentBrand?.id]);
 
   // Saat brand berganti, otomatis sesuaikan pilar dan target audiens jika form masih kosong
   useEffect(() => {
@@ -510,11 +762,54 @@ Status: Siap Review Creative Director (SLA: Maks. 1 Hari Kerja)
     const brandDonts = activeBrandProfile?.donts?.join(', ') || 'Jangan overclaim, dilarang menyerang kompetitor, hindari bahasa kaku';
     const brandHandle = activeBrandProfile?.handle || currentBrand?.socialUrl || '@brandklien';
 
+    // Perlakukan kolom kosong atau frasa generik seperti "{buatkan yang bagus}" sebagai perintah agar AI merancang penuh.
+    const resolveAiField = (raw: string, autoDirective: string) => {
+      const cleaned = raw.trim();
+      const isGenericAuto =
+        !cleaned ||
+        /^[\{\[]?\s*(buatkan(\s+yang\s+bagus)?|bebas|terserah(\s+ai)?|auto|serahkan\s+ke\s+ai|kosong)\s*[\}\]]?$/i.test(
+          cleaned
+        );
+      return isGenericAuto ? `[OTOMATIS OLEH AI: ${autoDirective}]` : cleaned;
+    };
+
+    const resolvedTitle = resolveAiField(
+      title,
+      `Rancang 1 ide topik dan judul video paling menarik bagi ${brandAudience} yang selaras dengan Pilar "${pillar || 'Edukasi'}" dan Tujuan ${objective.toUpperCase()}.`
+    );
+    const resolvedKeyword = resolveAiField(
+      targetKeyword,
+      `Tentukan 1 keyword pencarian TikTok/Reels paling relevan untuk ${brandName} lalu terapkan Triple Mention (audio, teks layar, caption).`
+    );
+    const resolvedHook = resolveAiField(
+      hookPrimary,
+      `Tulis sendiri kalimat hook paling kuat dari nol memakai formula ${activeHookMeta.title} (${activeHookMeta.formula}) sesuai karakter ${brandName}.`
+    );
+    const resolvedHookVisual = resolveAiField(
+      hookVisualText,
+      'Rancang visual frame 0-3 detik dan Text on Screen singkat yang terbaca saat video dimute.'
+    );
+    const resolvedBridge = resolveAiField(
+      bridgeAudio,
+      'Tulis jembatan 3-8 detik yang menyambungkan masalah di hook ke pembahasan tanpa membocorkan jawaban utama.'
+    );
+    const resolvedBody = resolveAiField(
+      bodyAudio,
+      'Susun isi utama 8-50 detik (Poin 1, 2, 3) secara conversational, bernilai praktis, dan sesuai Brand Do\'s & Don\'ts.'
+    );
+    const resolvedCta = resolveAiField(
+      ctaAudio,
+      `Tulis 1 instruksi CTA tegas yang sesuai tujuan ${objective.toUpperCase()} beserta alasan nyata untuk bertindak.`
+    );
+
     return `# PERAN & IDENTITAS
 Kamu adalah Senior Content Writer dan Short-Form Video Strategist yang bekerja menggunakan modul resmi: "STANDAR OPERASIONAL PROSEDUR (SOP) STRATEGI PENULISAN KONTEN KREATIF v2.0". Tugasmu adalah menulis skrip video pendek yang dirancang khusus untuk mempertahankan retensi audiens tinggi (Watch-Through Rate) dan memicu aksi nyata.
 
 ⚠️ PANDUAN ACUAN LENGKAP SUDAH TERSEDIA DI DALAM PROMPT INI:
 Seluruh dokumen modul panduan resmi (BAB 1 sampai BAB 11: filosofi konten, formula 9 hook, struktur 4 bagian skrip, checklist QC, hierarki KPI, hingga strategi distribusi) TELAH DILAMPIRKAN SECARA LENGKAP PADA BAGIAN BAWAH PROMPT INI. Kamu tidak perlu menanyakan letak panduannya atau meminta dokumen eksternal, cukup baca dan patuhi lampiran SOP tersebut secara ketat. Dilarang menambahkan angka fiktif, klaim ilmiah tanpa dasar, atau data statistik yang tidak tercantum dalam input saya.
+
+# ATURAN KOLOM KOSONG (MODE AUTO-AI)
+Jika ada bagian pada Data Konten Brief yang bertanda [OTOMATIS OLEH AI: ...], kamu WAJIB merancangnya sendiri secara kreatif dan spesifik dari nol mengikuti Profil Brand, Arahan Singkat User, dan SOP. Jangan pernah meminta user mengisi ulang atau membiarkan bagian tersebut kosong.
 
 ---
 
@@ -532,20 +827,21 @@ Tulis seluruh naskah mengikuti karakter dan batasan brand berikut:
 ---
 
 # DATA KONTEN BRIEF
-- Judul / Topik: ${title || '[Topik Konten Belum Diisi]'}
+- Tanggal Hari Ini (WAJIB dipakai untuk Tanggal Produksi & Approval): ${new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })}
+${aiBriefNotes.trim() ? `- Arahan Singkat / Ide Mentah User (PRIORITAS UTAMA): ${aiBriefNotes.trim()}\n` : ''}- Judul / Topik: ${resolvedTitle}
 - Platform Utama: TikTok / Instagram Reels (Format Vertikal 9:16)
-- Target Total Durasi: ${targetDuration || '60 detik'}
+- Target Total Durasi: ${targetDuration || '15-35 detik (Sweet spot)'}
 - Kategori / Pilar Konten: ${pillar || 'Edukasi / Tutorial'}
 - Tujuan Konten: ${objective.toUpperCase()}
 - Target Audiens Spesifik: ${brandAudience}
-- Keyword SEO (Triple Mention): ${targetKeyword || '[Keyword SEO Belum Diisi]'}
-- Draft Hook Utama: "${hookPrimary || activeHookMeta.examples[0] || '[Draft Hook Belum Diisi]'}"
-- Draft Visual Hook: "${hookVisualText || 'Ekspresi kaget/tegas + Text on Screen kapital di safe zone'}"
-- Intonasi Delivery Hook: ${hookEmotion || 'Tegas, waspada, tatap lensa dengan percaya diri'}
-- Draft Bridge: "${bridgeAudio || '...kuncinya ada di satu langkah ini.'}"
+- Keyword SEO (Triple Mention): ${resolvedKeyword}
+- Draft Hook Utama: ${resolvedHook}
+- Draft Visual Hook: ${resolvedHookVisual}
+- Intonasi Delivery Hook: ${hookEmotion || '[OTOMATIS OLEH AI: Pilih intonasi paling pas untuk hook]'}
+- Draft Bridge: ${resolvedBridge}
 - Draft Body:
-${bodyAudio || 'Poin 1: ...\nPoin 2: ...\nPoin 3: ...'}
-- Draft CTA: "${ctaAudio || 'Follow / Hubungi kami sekarang melalui link di bio!'}"
+${resolvedBody}
+- Draft CTA: ${resolvedCta}
 
 ---
 
@@ -565,11 +861,20 @@ ${bodyAudio || 'Poin 1: ...\nPoin 2: ...\nPoin 3: ...'}
 
 ---
 
-# TARGET KPI SEBELUM PRODUKSI (BAB 4 MODUL SOP)
-- Target Watch-Through Rate (WTR): 45% (Target minimum SOP: >40% video pendek)
-- Target Engagement Rate (ER): 8.5% (Target minimum SOP: >5% di TikTok)
-- Target Reach: 50.000+ (3x dari rata-rata normal)
-- Target Follower Growth: 500+ follower baru per video viral
+# TARGET KPI MINIMUM SEBELUM PRODUKSI (STANDAR SOP BAB 4.1 & 4.2)
+Gunakan patokan minimum modul SOP berikut (dilarang mengarang angka target fiktif di luar data input atau baseline akun):
+- Watch-Through Rate (WTR): > 40% (video pendek < 35 dtk) atau > 25% (video panjang)
+- Engagement Rate (ER): > 5% di TikTok atau > 3% di Reels
+- Reach & Impression: 3x dari rata-rata reach normal akun
+- Follower Growth: Min. 50 follower baru per konten viral
+- Evaluasi pasca-tayang wajib 2 tahap (24 jam & 7 hari sesuai BAB 4.3)
+
+# ATURAN KETAT DISTRIBUSI KONTEN (MATRIKS BAB 5.2, 5.3, 5.4)
+${
+  objective === 'conversion' || /promo|sales|diskon|membership|penawaran|booking|bundling|event/i.test(`${pillar} ${title}`)
+    ? '- STATUS KONTEN INI: PROMOSI / SALES. Wajib tayang di Channel Utama SAJA. Level 2 Clipper = TIDAK, Infiapop = TIDAK, Dagelan = TIDAK (larangan BAB 5.2).'
+    : '- STATUS KONTEN INI: NON-PROMO (Edukasi / Engagement / Awareness). Level 2 Clipper hanya boleh jika tayang minimal 3 jam DAN (WTR >= 40% ATAU >= 10.000 views organik) dengan format asli ber-watermark. Media Promote Infiapop/Dagelan hanya jika ER > 5% di 6 jam pertama, bebas masalah hak cipta, dan atas persetujuan Creative Director (sesuai Matriks BAB 5.2).'
+}
 
 ---
 
@@ -577,11 +882,11 @@ ${bodyAudio || 'Poin 1: ...\nPoin 2: ...\nPoin 3: ...'}
 Sajikan hasil akhir secara berurutan dalam 7 bagian terstruktur berikut:
 1. Tiga Pilihan Hook (Alternatif A/B/C) dengan formula ${activeHookMeta.title} + 1 Pilihan Terbaik + Alasan Psikologis Retensi 3 Detik Awal.
 2. Skrip Lengkap Format Tabel Produksi Standar BAB 3.2 (5 Kolom: Bagian, Durasi, Visual & TOS, Audio/Dialog/VO, Catatan Emosi & Delivery).
-3. Checklist Evaluasi Skrip QC Mandiri 12 Poin (a sampai m) dengan format [Ya/Tidak] + Catatan Evaluasi.
-4. Tabel Manajemen KPI Sebelum Produksi Format Standar BAB 4.2.
-5. Rekomendasi Distribusi Strategi 3 Level BAB 5 (Level 1 Prime Time, Level 2 Clipper & Media Promote, Level 3 WhatsApp & Komunitas, Pinned Comment, Cover Thumbnail).
-6. Caption Siap Posting TikTok/Reels (Opsi A Ringkas & Opsi B Storytelling/Interaktif + Hashtag Relevan).
-7. Dokumen Berkas Siap Produksi (Sertakan format berkas PDF / dokumen utuh untuk tim produksi).
+3. Checklist Evaluasi Skrip QC Mandiri Standar BAB 3.3 (12 Poin Wajib Inti #1-12 + 8 Poin Retensi & Kepatuhan #13-20) dengan format [Ya/Tidak] + Catatan Evaluasi; sebutkan revisi wajib bila ada satu pun poin bernilai [Tidak].
+4. Tabel Pengisian KPI Sebelum Produksi Format Standar BAB 4.2 (wajib memuat 11 baris: Judul Konten, Tanggal Produksi, Platform Utama, Jenis Hook, Target Audiens, Tujuan Konten, Target WTR, Target ER, Target Reach, Target Follower Growth, Strategi Distribusi Tambahan).
+5. Rekomendasi Distribusi Strategi 3 Level sesuai Matriks BAB 5.2-5.4 (Level 1 Channel Utama & Golden Hour, Level 2 Clipper & Media Promote Infiapop/Dagelan mengikuti status konten di atas, Level 3 WhatsApp & Komunitas, plus Teks Cover Thumbnail dan Draft Pinned Comment).
+6. Caption Siap Posting TikTok/Reels (Opsi A Ringkas & Opsi B Storytelling/Interaktif + 3-5 Hashtag Relevan).
+7. Lembar Ringkasan Penyerahan & Approval Creative Director (status kesiapan QC, batas revisi maks. 2x sesuai BAB 1.2, SLA approval maks. 1 hari kerja; tidak perlu membuat file PDF karena pencetakan PDF dilakukan dari tombol web).
 
 ---
 
@@ -707,32 +1012,27 @@ ${FULL_SOP_DOCUMENT_TEXT}
       },
     ];
 
-    const primaryMetricFocus =
-      objective === 'conversion'
-        ? 'Link Click Rate (CTR > 1.5%) & DM/Inquiry Masuk'
-        : objective === 'engagement'
-        ? 'Engagement Rate (> 5% TikTok / > 3% Reels) & Save/Share'
-        : '3-Second Hold Rate (> Median Akun) & Watch-Through Rate (> 40%)';
+    const isPromoOrSales =
+      objective === 'conversion' ||
+      /promo|sales|diskon|membership|penawaran|booking|bundling|event/i.test(`${pillarText} ${topicText}`);
+
+    const productionDateText = new Date().toISOString().split('T')[0];
+    const extraDistributionSummary = isPromoOrSales
+      ? 'Channel Utama SAJA (Promo/Sales dilarang ke Clipper, Infiapop, dan Dagelan sesuai BAB 5.2)'
+      : 'Kondisional Clipper (min. 3 jam, WTR >= 40% atau 10.000 views) / Infiapop (ER > 5% di 6 jam pertama, approval CD)';
 
     const kpiRows = [
-      {
-        tier: 'Primary (Kualitas Inti)',
-        metric: '3-Second Hold & Watch-Through Rate (WTR)',
-        target: 'Hold > Median Akun | WTR > 40% (durasi < 35 dtk) atau > 25% (durasi > 35 dtk)',
-        rationale: `Fokus tujuan ${objective.toUpperCase()}: ${primaryMetricFocus}`,
-      },
-      {
-        tier: 'Secondary (Jangkauan & Nilai)',
-        metric: 'Save Rate, Share Rate & Organik Reach',
-        target: 'Save > 3% views | Share > 2% views | Reach 3x median akun',
-        rationale: `Indikator nilai rujukan pilar ${pillarText} (${activeBrandProfile?.targetKpi || 'Retensi & Interaksi'})`,
-      },
-      {
-        tier: 'Tertiary (Tindakan Lanjutan)',
-        metric: 'Profile Visit & Bio Link / Inquiry CTR',
-        target: 'Profile Visit > 1% tayangan | Link CTR > 1.5%',
-        rationale: `Mengukur efektivitas CTA pada akun ${handle}`,
-      },
+      { component: 'Judul Konten', detail: topicText, note: `Pilar: ${pillarText}` },
+      { component: 'Tanggal Produksi', detail: productionDateText, note: 'Sesuaikan jadwal kalender produksi' },
+      { component: 'Platform Utama', detail: 'TikTok / Instagram Reels / YouTube Shorts', note: 'Format vertikal 9:16' },
+      { component: 'Jenis Hook yang Digunakan', detail: `${activeHookMeta.title} (${activeHookMeta.number})`, note: activeHookMeta.formula },
+      { component: 'Target Audiens', detail: audienceText, note: 'Persona spesifik brand' },
+      { component: 'Tujuan Konten', detail: objective.toUpperCase(), note: 'Aturan BAB 1.2: 1 skrip = 1 tujuan' },
+      { component: 'Target Watch Through Rate (WTR)', detail: '> 40% (pendek) / > 25% (panjang)', note: 'Standar minimum Primary KPI BAB 4.1' },
+      { component: 'Target Engagement Rate (ER)', detail: '> 5% (TikTok) / > 3% (Reels)', note: 'Standar minimum Primary KPI BAB 4.1' },
+      { component: 'Target Reach & Impression', detail: '3x rata-rata reach normal akun', note: 'Mengacu baseline historis akun' },
+      { component: 'Target Follower Growth', detail: 'Min. 50 follower baru / konten viral', note: 'Standar minimum Primary KPI BAB 4.1' },
+      { component: 'Strategi Distribusi Tambahan', detail: extraDistributionSummary, note: 'Evaluasi pasca-tayang 24 jam & 7 hari (BAB 4.3)' },
     ];
 
     const rawTags = [
@@ -741,7 +1041,7 @@ ${FULL_SOP_DOCUMENT_TEXT}
       `#${keywordText.replace(/[^a-zA-Z0-9]/g, '').toLowerCase()}`,
       `#${pillarText.split(' ')[0].replace(/[^a-zA-Z0-9]/g, '').toLowerCase()}`,
     ].filter((tag) => tag.length > 2);
-    const hashtagLine = Array.from(new Set(rawTags.map((t) => (t.startsWith('#') ? t : `#${t}`)))).slice(0, 6).join(' ');
+    const hashtagLine = Array.from(new Set(rawTags.map((t) => (t.startsWith('#') ? t : `#${t}`)))).slice(0, 5).join(' ');
 
     const captionA = `${hookA}\n\nInti pembahasannya: ${topicText} (${keywordText}).\n\n${ctaAud}\n\n${hashtagLine}`;
     const bodyPreviewLine = bodyAud
@@ -756,9 +1056,13 @@ ${FULL_SOP_DOCUMENT_TEXT}
     const pinnedCommentText = `Buat yang mau tanya detail soal ${keywordText}, tulis pertanyaanmu di balasan komentar ini atau cek tautan resmi di bio ${handle}.`;
 
     const distributionPlan = {
-      level1: `Tayangkan di akun utama ${handle} (${activeBrandProfile?.dominantFormat || 'TikTok & Instagram Reels 9:16'}) pada jam aktif ${audienceText.split(',')[0]}. Aktifkan Golden Hour 30-60 menit pertama untuk membalas komentar awal secara manusiawi.`,
-      level2: 'Evaluasi setelah tayang minimal 3 jam: jika WTR mencapai >= 40% atau views organik menembus baseline akun, distribusikan potongan klip ke jaringan Clipper / Media Promote.',
-      level3: `Bagikan tautan video ke kanal komunitas, grup WhatsApp pelanggan, atau newsletter internal yang relevan dengan kategori ${activeBrandProfile?.category || currentBrand?.category || 'klien'}.`,
+      level1: `WAJIB tayang pertama di akun utama ${handle} (${activeBrandProfile?.dominantFormat || 'TikTok & Instagram Reels 9:16'}) pada jam aktif ${audienceText.split(',')[0]}. Aktifkan Golden Hour 30-60 menit pertama untuk balas komentar organik.`,
+      level2: isPromoOrSales
+        ? 'TIDAK DIREKOMENDASIKAN (Channel Utama SAJA). Sesuai Matriks SOP BAB 5.2, konten Promosi/Sales tidak boleh dikirim ke Clipper, Infiapop, maupun Dagelan.'
+        : 'KONDISIONAL: Clipper hanya setelah min. 3 jam tayang dengan WTR >= 40% atau >= 10.000 views organik (format asli ber-watermark). Media Promote (Infiapop/Dagelan) hanya jika ER > 5% di 6 jam pertama, bebas isu hak cipta, dan atas persetujuan Creative Director (BAB 5.3-5.4).',
+      level3: isPromoOrSales
+        ? `OPSIONAL: WhatsApp Story / Broadcast resmi ${brandName} untuk pelanggan existing yang relevan dengan penawaran ini.`
+        : `OPSIONAL: Bagikan tautan video ke WhatsApp Broadcast atau grup komunitas relevan dengan kategori ${activeBrandProfile?.category || currentBrand?.category || 'klien'}.`,
       coverThumbnailText,
       pinnedCommentText,
     };
@@ -813,9 +1117,9 @@ BAGIAN 3: EVALUASI QC SKRIP (${qcPassTotal}/${qcEvaluations.length} POIN TERPENU
 ${qcEvaluations.map((q) => `[${q.passed ? 'YA' : 'CEK'}] (${q.code}) ${q.label} -> ${q.note}`).join('\n')}
 
 ====================================================================
-BAGIAN 4: TARGET ACUAN KPI SEBELUM PRODUKSI (STANDAR SOP BAB 4.2)
+BAGIAN 4: TABEL PENGISIAN KPI SEBELUM PRODUKSI (STANDAR BAB 4.2)
 ====================================================================
-${kpiRows.map((r) => `- ${r.tier} | ${r.metric}: ${r.target} (${r.rationale})`).join('\n')}
+${kpiRows.map((r) => `- ${r.component}: ${r.detail} (${r.note})`).join('\n')}
 
 ====================================================================
 BAGIAN 5: STRATEGI DISTRIBUSI 3 LEVEL & SEO SOSMED (BAB 5)
@@ -905,10 +1209,215 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
     qcPercentage,
   ]);
 
+  // Gabungkan sumber aktif (Hasil AI terstruktur vs Generator Lokal SOP) ke satu model tampilan yang sama rapi.
+  const displaySop = useMemo(() => {
+    if (outputSourceMode === 'ai' && aiStructuredSop) {
+      const qcList = Array.isArray(aiStructuredSop.qcEvaluations) ? aiStructuredSop.qcEvaluations : [];
+      const qcPassTotal = qcList.filter((q) => q.passed).length;
+      const kpiList = Array.isArray(aiStructuredSop.kpiRows) ? aiStructuredSop.kpiRows : sopSevenParts.kpiRows;
+      const prodNotes = Array.isArray(aiStructuredSop.approvalSheet?.productionNotes)
+        ? aiStructuredSop.approvalSheet.productionNotes
+        : [];
+
+      const aiPlainDoc = `DOKUMEN PRODUKSI SKRIP VIDEO PENDEK (SOP KONTEN KREATIF v2.0 - GEMINI AI)
+Klien: ${sopSevenParts.brandName} (${sopSevenParts.handle})
+Judul: ${aiStructuredSop.topicTitle || sopSevenParts.topicText}
+Keyword SEO: ${aiStructuredSop.keyword || sopSevenParts.keywordText}
+Target Durasi: ${aiStructuredSop.targetDuration || targetDuration} | ${aiStructuredSop.pacingNote || ''}
+
+====================================================================
+BAGIAN 1: TIGA PILIHAN HOOK & ANALISIS RETENSI 3 DETIK AWAL
+====================================================================
+- Opsi A (Pilihan Utama): "${aiStructuredSop.hooks?.optionA || ''}"
+- Opsi B (Alternatif Uji A/B): "${aiStructuredSop.hooks?.optionB || ''}"
+- Opsi C (Sudut Pandang Cadangan): "${aiStructuredSop.hooks?.optionC || ''}"
+Alasan Psikologis Retensi:
+${aiStructuredSop.hooks?.retentionReason || ''}
+
+====================================================================
+BAGIAN 2: SKRIP LENGKAP TABEL PRODUKSI (STANDAR BAB 3.2)
+====================================================================
+1. HOOK (${aiStructuredSop.scriptTable?.hook?.duration || '0-3 dtk'})
+   - Visual & TOS: ${aiStructuredSop.scriptTable?.hook?.visual || '-'}
+   - Audio / VO: "${aiStructuredSop.scriptTable?.hook?.audio || '-'}"
+   - Emosi & Delivery: ${aiStructuredSop.scriptTable?.hook?.emotion || '-'}
+
+2. BRIDGE (${aiStructuredSop.scriptTable?.bridge?.duration || '3-8 dtk'})
+   - Visual & TOS: ${aiStructuredSop.scriptTable?.bridge?.visual || '-'}
+   - Audio / VO: "${aiStructuredSop.scriptTable?.bridge?.audio || '-'}"
+   - Emosi & Delivery: ${aiStructuredSop.scriptTable?.bridge?.emotion || '-'}
+
+3. BODY (${aiStructuredSop.scriptTable?.body?.duration || '8-50 dtk'})
+   - Visual & TOS: ${aiStructuredSop.scriptTable?.body?.visual || '-'}
+   - Audio / VO:
+${aiStructuredSop.scriptTable?.body?.audio || '-'}
+   - Emosi & Delivery: ${aiStructuredSop.scriptTable?.body?.emotion || '-'}
+
+4. CTA & LOOP (${aiStructuredSop.scriptTable?.cta?.duration || '50-60 dtk'})
+   - Visual & TOS: ${aiStructuredSop.scriptTable?.cta?.visual || '-'}
+   - Audio / VO: "${aiStructuredSop.scriptTable?.cta?.audio || '-'}"
+   - Emosi & Delivery: ${aiStructuredSop.scriptTable?.cta?.emotion || '-'}
+
+====================================================================
+BAGIAN 3: EVALUASI QC SKRIP (${qcPassTotal}/${qcList.length} POIN TERPENUHI)
+====================================================================
+${qcList.map((q) => `[${q.passed ? 'YA' : 'PERLU CEK'}] (${q.code}) ${q.label} -> ${q.note}`).join('\n')}
+
+====================================================================
+BAGIAN 4: TABEL PENGISIAN KPI SEBELUM PRODUKSI (STANDAR BAB 4.2)
+====================================================================
+${kpiList.map((r) => `- ${r.component}: ${r.detail} (${r.note})`).join('\n')}
+
+====================================================================
+BAGIAN 5: STRATEGI DISTRIBUSI 3 LEVEL & SEO SOSMED (BAB 5)
+====================================================================
+- Level 1 (Akun Utama): ${aiStructuredSop.distributionPlan?.level1 || '-'}
+- Level 2 (Clipper & Media Promote): ${aiStructuredSop.distributionPlan?.level2 || '-'}
+- Level 3 (WhatsApp & Komunitas): ${aiStructuredSop.distributionPlan?.level3 || '-'}
+- Teks Cover Thumbnail: "${aiStructuredSop.distributionPlan?.coverThumbnailText || '-'}"
+- Pinned Comment: "${aiStructuredSop.distributionPlan?.pinnedCommentText || '-'}"
+
+====================================================================
+BAGIAN 6: CAPTION SIAP POSTING TIKTOK & REELS
+====================================================================
+[OPSI A: RINGKAS & DIRECT SEO]
+${aiStructuredSop.captions?.optionA || ''}
+
+[OPSI B: STORYTELLING & INTERAKTIF]
+${aiStructuredSop.captions?.optionB || ''}
+
+====================================================================
+BAGIAN 7: LEMBAR APPROVAL CREATIVE DIRECTOR & CATATAN PRODUKSI
+====================================================================
+Status: ${aiStructuredSop.approvalSheet?.statusSummary || 'Siap Review Creative Director'}
+Ketentuan Revisi: ${aiStructuredSop.approvalSheet?.revisionRule || 'Maks. 2x revisi, SLA Approval 1 hari kerja (BAB 1.2)'}
+${prodNotes.map((n) => `- ${n}`).join('\n')}
+`;
+
+      return {
+        isAiStructured: true,
+        brandName: sopSevenParts.brandName,
+        handle: sopSevenParts.handle,
+        topicText: aiStructuredSop.topicTitle || sopSevenParts.topicText,
+        keywordText: aiStructuredSop.keyword || sopSevenParts.keywordText,
+        pacingLabel: aiStructuredSop.pacingNote || `${aiStructuredSop.targetDuration || targetDuration}`,
+        hookA: aiStructuredSop.hooks?.optionA || sopSevenParts.hookA,
+        hookB: aiStructuredSop.hooks?.optionB || sopSevenParts.hookB,
+        hookC: aiStructuredSop.hooks?.optionC || sopSevenParts.hookC,
+        retentionReason: aiStructuredSop.hooks?.retentionReason || sopSevenParts.retentionReason,
+        beats: {
+          hook: {
+            duration: aiStructuredSop.scriptTable?.hook?.duration || '0-3 dtk',
+            visual: aiStructuredSop.scriptTable?.hook?.visual || sopSevenParts.hookVis,
+            audio: aiStructuredSop.scriptTable?.hook?.audio || sopSevenParts.hookA,
+            emotion: aiStructuredSop.scriptTable?.hook?.emotion || hookEmotion,
+          },
+          bridge: {
+            duration: aiStructuredSop.scriptTable?.bridge?.duration || '3-8 dtk',
+            visual: aiStructuredSop.scriptTable?.bridge?.visual || bridgeVisualText,
+            audio: aiStructuredSop.scriptTable?.bridge?.audio || sopSevenParts.bridgeAud,
+            emotion: aiStructuredSop.scriptTable?.bridge?.emotion || bridgeEmotion,
+          },
+          body: {
+            duration: aiStructuredSop.scriptTable?.body?.duration || '8-50 dtk',
+            visual: aiStructuredSop.scriptTable?.body?.visual || bodyVisualText,
+            audio: aiStructuredSop.scriptTable?.body?.audio || sopSevenParts.bodyAud,
+            emotion: aiStructuredSop.scriptTable?.body?.emotion || bodyEmotion,
+          },
+          cta: {
+            duration: aiStructuredSop.scriptTable?.cta?.duration || '50-60 dtk',
+            visual: aiStructuredSop.scriptTable?.cta?.visual || ctaVisualText,
+            audio: aiStructuredSop.scriptTable?.cta?.audio || sopSevenParts.ctaAud,
+            emotion: aiStructuredSop.scriptTable?.cta?.emotion || ctaEmotion,
+          },
+        },
+        qcEvaluations: qcList.length > 0 ? qcList : sopSevenParts.qcEvaluations,
+        qcPassTotal: qcList.length > 0 ? qcPassTotal : sopSevenParts.qcPassTotal,
+        kpiRows: kpiList,
+        distributionPlan: {
+          level1: aiStructuredSop.distributionPlan?.level1 || sopSevenParts.distributionPlan.level1,
+          level2: aiStructuredSop.distributionPlan?.level2 || sopSevenParts.distributionPlan.level2,
+          level3: aiStructuredSop.distributionPlan?.level3 || sopSevenParts.distributionPlan.level3,
+          coverThumbnailText:
+            aiStructuredSop.distributionPlan?.coverThumbnailText || sopSevenParts.distributionPlan.coverThumbnailText,
+          pinnedCommentText:
+            aiStructuredSop.distributionPlan?.pinnedCommentText || sopSevenParts.distributionPlan.pinnedCommentText,
+        },
+        captionA: aiStructuredSop.captions?.optionA || sopSevenParts.captionA,
+        captionB: aiStructuredSop.captions?.optionB || sopSevenParts.captionB,
+        approvalSheet: {
+          statusSummary:
+            aiStructuredSop.approvalSheet?.statusSummary ||
+            'Siap Review Creative Director (SLA Approval Maks. 1 Hari Kerja)',
+          revisionRule:
+            aiStructuredSop.approvalSheet?.revisionRule ||
+            'Maksimal 2x putaran revisi per skrip sebelum briefing ulang (SOP BAB 1.2).',
+          productionNotes:
+            prodNotes.length > 0
+              ? prodNotes
+              : [
+                  'Gunakan format vertikal 9:16 dengan teks layar di area safe zone (Muted-First).',
+                  'Pastikan seluruh klaim produk dan lisensi musik telah terverifikasi sebelum tayang.',
+                ],
+        },
+        fullDocumentText: aiPlainDoc,
+      };
+    }
+
+    return {
+      isAiStructured: false,
+      brandName: sopSevenParts.brandName,
+      handle: sopSevenParts.handle,
+      topicText: sopSevenParts.topicText,
+      keywordText: sopSevenParts.keywordText,
+      pacingLabel: `${pacingInfo.totalWords} kata (~${pacingInfo.estimatedSeconds} dtk)`,
+      hookA: sopSevenParts.hookA,
+      hookB: sopSevenParts.hookB,
+      hookC: sopSevenParts.hookC,
+      retentionReason: sopSevenParts.retentionReason,
+      beats: {
+        hook: { duration: '0-3 dtk', visual: sopSevenParts.hookVis, audio: sopSevenParts.hookA, emotion: hookEmotion },
+        bridge: { duration: '3-8 dtk', visual: bridgeVisualText, audio: sopSevenParts.bridgeAud, emotion: bridgeEmotion },
+        body: { duration: '8-50 dtk', visual: bodyVisualText, audio: sopSevenParts.bodyAud, emotion: bodyEmotion },
+        cta: { duration: '50-60 dtk', visual: ctaVisualText, audio: sopSevenParts.ctaAud, emotion: ctaEmotion },
+      },
+      qcEvaluations: sopSevenParts.qcEvaluations,
+      qcPassTotal: sopSevenParts.qcPassTotal,
+      kpiRows: sopSevenParts.kpiRows,
+      distributionPlan: sopSevenParts.distributionPlan,
+      captionA: sopSevenParts.captionA,
+      captionB: sopSevenParts.captionB,
+      approvalSheet: {
+        statusSummary: `Siap Review Creative Director (Checklist Mandiri: ${qcPassedCount}/${qcTotal} poin dicentang)`,
+        revisionRule: 'Maksimal 2x putaran revisi per skrip, SLA Approval CD maks. 1 hari kerja (SOP BAB 1.2).',
+        productionNotes: [
+          'Verifikasi teks layar pada simulasi Muted-First agar 100% pesan terbaca tanpa suara.',
+          'Lakukan evaluasi pasca-tayang 24 jam dan 7 hari sesuai SOP BAB 4.3.',
+        ],
+      },
+      fullDocumentText: sopSevenParts.fullDocumentText,
+    };
+  }, [
+    outputSourceMode,
+    aiStructuredSop,
+    sopSevenParts,
+    targetDuration,
+    hookEmotion,
+    bridgeVisualText,
+    bridgeEmotion,
+    bodyVisualText,
+    bodyEmotion,
+    ctaVisualText,
+    ctaEmotion,
+    pacingInfo,
+    qcPassedCount,
+    qcTotal,
+  ]);
+
   const activeFullOutputText =
-    outputSourceMode === 'ai' && aiGeneratedOutput.trim()
+    outputSourceMode === 'ai' && !aiStructuredSop && aiGeneratedOutput.trim()
       ? aiGeneratedOutput
-      : sopSevenParts.fullDocumentText;
+      : displaySop.fullDocumentText;
 
   const hasAnyGeminiKey = serverHasGeminiKey || Boolean(localGeminiKey.trim());
 
@@ -940,6 +1449,135 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
     setTimeout(() => setKeySavedNotice(''), 2500);
   };
 
+  const handleClearForFullAi = () => {
+    setTitle('');
+    setTargetKeyword('');
+    setHookPrimary('');
+    setHookAlt1('');
+    setHookAlt2('');
+    setHookVisualText('');
+    setBridgeAudio('');
+    setBridgeVisualText('');
+    setBodyAudio('');
+    setBodyVisualText('');
+    setCtaAudio('');
+    setCtaVisualText('');
+    setAiGeneratedOutput('');
+    setAiStructuredSop(null);
+    setAiUsedModel('');
+    setAiGeneratedAt('');
+    setIsScriptGenerated(false);
+    setGeneratedSourceLabel('');
+    setEditingCardId(null);
+    setRecalledNotice('');
+    setOutputSourceMode('local');
+    setSaveErrorMsg('');
+    setFullAiModeNotice(
+      'Seluruh draft teks dikosongkan dan status generate direset. Tulis arahan singkat (opsional) lalu klik Generate Variasi Gemini AI atau Generate Naskah Lokal SOP sebelum menyimpan.'
+    );
+    setTimeout(() => setFullAiModeNotice(''), 6000);
+  };
+
+  const handleGenerateLocalSop = () => {
+    setOutputSourceMode('local');
+    setIsScriptGenerated(true);
+    setGeneratedSourceLabel('Naskah Lokal SOP 7 Bagian');
+    setSaveErrorMsg('');
+    const el = document.getElementById('sop-seven-part-output');
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const handleRecallSavedDraft = (card: ContentCardItem) => {
+    const snapshot = readDraftSnapshot(card.id);
+    if (snapshot) {
+      setTitle(snapshot.title);
+      setPillar(snapshot.pillar);
+      setTargetAudience(snapshot.targetAudience);
+      setObjective(snapshot.objective);
+      setTargetDuration(snapshot.targetDuration);
+      setTargetKeyword(snapshot.targetKeyword);
+      setSelectedHookType(snapshot.selectedHookType);
+      setHookPrimary(snapshot.hookPrimary);
+      setHookAlt1(snapshot.hookAlt1);
+      setHookAlt2(snapshot.hookAlt2);
+      setHookVisualText(snapshot.hookVisualText);
+      setHookEmotion(snapshot.hookEmotion);
+      setBridgeVisualText(snapshot.bridgeVisualText);
+      setBridgeAudio(snapshot.bridgeAudio);
+      setBridgeEmotion(snapshot.bridgeEmotion);
+      setBodyVisualText(snapshot.bodyVisualText);
+      setBodyAudio(snapshot.bodyAudio);
+      setBodyEmotion(snapshot.bodyEmotion);
+      setCtaVisualText(snapshot.ctaVisualText);
+      setCtaAudio(snapshot.ctaAudio);
+      setCtaEmotion(snapshot.ctaEmotion);
+      setAiBriefNotes(snapshot.aiBriefNotes || '');
+      setAiGeneratedOutput(snapshot.aiGeneratedOutput || '');
+      setAiStructuredSop(snapshot.aiStructuredSop || null);
+      setAiUsedModel(snapshot.aiUsedModel || '');
+      setOutputSourceMode(snapshot.aiStructuredSop || snapshot.aiGeneratedOutput ? snapshot.outputSourceMode : 'local');
+      setGeneratedSourceLabel(
+        snapshot.outputSourceMode === 'ai' && (snapshot.aiStructuredSop || snapshot.aiGeneratedOutput)
+          ? `Draf AI (${snapshot.aiUsedModel || 'gemini'})`
+          : 'Draf Lokal SOP Tersimpan'
+      );
+    } else {
+      // Fallback untuk kartu lama sebelum snapshot lokal tersedia.
+      const rawCaption = card.caption || '';
+      const hookMatch = rawCaption.match(/1\.\s*HOOK[\s\S]*?Audio\s*\/\s*(?:Dialog\s*\/\s*VO|Lisan):\s*"?([^"\n]+)"?/i);
+      const bridgeMatch = rawCaption.match(/2\.\s*BRIDGE[\s\S]*?Audio\s*\/\s*(?:Dialog\s*\/\s*VO|Lisan):\s*"?([^"\n]+)"?/i);
+      const ctaMatch = rawCaption.match(/4\.\s*CTA[\s\S]*?Audio\s*\/\s*(?:Dialog\s*\/\s*VO|Lisan):\s*"?([^"\n]+)"?/i);
+
+      setTitle(card.title || '');
+      if (card.pillar) setPillar(card.pillar);
+      setHookPrimary(hookMatch?.[1]?.trim() || card.captionSnippet || '');
+      setBridgeAudio(bridgeMatch?.[1]?.trim() || '');
+      setCtaAudio(ctaMatch?.[1]?.trim() || '');
+      setAiBriefNotes(card.notes || '');
+      setAiGeneratedOutput(rawCaption);
+      setAiStructuredSop(null);
+      setAiUsedModel('arsip');
+      setOutputSourceMode(rawCaption ? 'ai' : 'local');
+      setGeneratedSourceLabel('Naskah Arsip Tersimpan');
+    }
+
+    setEditingCardId(card.id);
+    setIsScriptGenerated(true);
+    setActiveTab('builder');
+    setEditorViewMode('form');
+    setSaveErrorMsg('');
+    setRecalledNotice(`Draf "${card.title}" berhasil dipanggil ke editor. Ubah isian atau generate ulang, lalu klik Perbarui Skrip Tersimpan.`);
+
+    setTimeout(() => {
+      const topEl = document.getElementById('script-builder-editor-top');
+      if (topEl) topEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 50);
+  };
+
+  const handleApplyAiToForm = () => {
+    if (!aiStructuredSop) return;
+    if (aiStructuredSop.topicTitle) setTitle(aiStructuredSop.topicTitle);
+    if (aiStructuredSop.keyword) setTargetKeyword(aiStructuredSop.keyword);
+    if (aiStructuredSop.targetDuration) setTargetDuration(aiStructuredSop.targetDuration);
+    if (aiStructuredSop.hooks?.optionA) setHookPrimary(aiStructuredSop.hooks.optionA);
+    if (aiStructuredSop.hooks?.optionB) setHookAlt1(aiStructuredSop.hooks.optionB);
+    if (aiStructuredSop.hooks?.optionC) setHookAlt2(aiStructuredSop.hooks.optionC);
+    if (aiStructuredSop.scriptTable?.hook?.visual) setHookVisualText(aiStructuredSop.scriptTable.hook.visual);
+    if (aiStructuredSop.scriptTable?.hook?.emotion) setHookEmotion(aiStructuredSop.scriptTable.hook.emotion);
+    if (aiStructuredSop.scriptTable?.bridge?.audio) setBridgeAudio(aiStructuredSop.scriptTable.bridge.audio);
+    if (aiStructuredSop.scriptTable?.bridge?.visual) setBridgeVisualText(aiStructuredSop.scriptTable.bridge.visual);
+    if (aiStructuredSop.scriptTable?.bridge?.emotion) setBridgeEmotion(aiStructuredSop.scriptTable.bridge.emotion);
+    if (aiStructuredSop.scriptTable?.body?.audio) setBodyAudio(aiStructuredSop.scriptTable.body.audio);
+    if (aiStructuredSop.scriptTable?.body?.visual) setBodyVisualText(aiStructuredSop.scriptTable.body.visual);
+    if (aiStructuredSop.scriptTable?.body?.emotion) setBodyEmotion(aiStructuredSop.scriptTable.body.emotion);
+    if (aiStructuredSop.scriptTable?.cta?.audio) setCtaAudio(aiStructuredSop.scriptTable.cta.audio);
+    if (aiStructuredSop.scriptTable?.cta?.visual) setCtaVisualText(aiStructuredSop.scriptTable.cta.visual);
+    if (aiStructuredSop.scriptTable?.cta?.emotion) setCtaEmotion(aiStructuredSop.scriptTable.cta.emotion);
+    setRecalledNotice('Hasil Gemini AI berhasil disalin ke seluruh kolom form editor di atas.');
+    const topEl = document.getElementById('script-builder-editor-top');
+    if (topEl) topEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
   const handleGenerateWithGemini = async () => {
     const outputEl = document.getElementById('sop-seven-part-output');
     if (outputEl) {
@@ -949,7 +1587,7 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
     if (!hasAnyGeminiKey) {
       setShowKeyDrawer(true);
       setAiError(
-        'Belum ada Free Key Gemini. Ambil key gratis tanpa kartu kredit di Google AI Studio lalu tempel di bawah, atau langsung gunakan Output Lokal 7 Bagian yang sudah tampil.'
+        'Belum ada Free Key Gemini. Ambil key gratis tanpa kartu kredit di Google AI Studio lalu tempel di bawah, atau klik Generate Naskah Lokal SOP.'
       );
       return;
     }
@@ -963,18 +1601,32 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
         body: JSON.stringify({
           prompt: generateAiMasterPrompt(),
           apiKey: localGeminiKey.trim() || undefined,
+          structured: true,
         }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data?.output) {
-        setAiError(data?.error || 'Gagal menghasilkan variasi AI. Output Lokal 7 Bagian tetap siap dipakai.');
+      if (!res.ok || (!data?.structured && !data?.output)) {
+        setAiError(data?.error || 'Gagal menghasilkan variasi AI. Kamu tetap bisa klik Generate Naskah Lokal SOP.');
         return;
       }
-      setAiGeneratedOutput(data.output);
-      setAiUsedModel(data.model || 'gemini');
+      const usedModel = data.model || 'gemini';
+      setAiStructuredSop(data.structured || null);
+      setAiGeneratedOutput(data.output || '');
+      setAiUsedModel(usedModel);
+      setAiGeneratedAt(
+        new Date().toLocaleTimeString('id-ID', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        })
+      );
       setOutputSourceMode('ai');
+      setIsScriptGenerated(true);
+      setGeneratedSourceLabel(`Hasil Gemini AI (${usedModel})`);
+      setActiveSopSectionFilter(0);
+      setSaveErrorMsg('');
     } catch {
-      setAiError('Koneksi jaringan terputus saat menghubungi Gemini API. Output Lokal 7 Bagian tetap aktif.');
+      setAiError('Koneksi jaringan terputus saat menghubungi Gemini API. Kamu tetap bisa klik Generate Naskah Lokal SOP.');
     } finally {
       setAiLoading(false);
     }
@@ -1023,7 +1675,7 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
     const element = document.createElement('a');
     const file = new Blob([activeFullOutputText], { type: 'text/plain;charset=utf-8' });
     element.href = URL.createObjectURL(file);
-    element.download = `sop-7-bagian-${(title || sopSevenParts.topicText || 'konten').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.txt`;
+    element.download = `sop-7-bagian-${(displaySop.topicText || title || 'konten').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.txt`;
     document.body.appendChild(element);
     element.click();
     document.body.removeChild(element);
@@ -1036,11 +1688,23 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
     }, 80);
   };
 
-  const handleSaveToCalendar = () => {
+  const handleSaveToCalendar = (forceCreateNew = false) => {
     setSaveErrorMsg('');
-    const resolvedTitle = title.trim();
+    if (!isScriptGenerated) {
+      setSaveErrorMsg(
+        'Naskah belum digenerate. Klik Generate Variasi Gemini AI atau Generate Naskah Lokal SOP terlebih dahulu agar status naskah jadi sebelum disimpan.'
+      );
+      return;
+    }
+
+    const resolvedTitle =
+      (outputSourceMode === 'ai' && aiStructuredSop?.topicTitle?.trim()) ||
+      title.trim() ||
+      aiBriefNotes.trim().slice(0, 80) ||
+      (aiGeneratedOutput.trim() ? `Skrip AI: ${pillar || 'Konten'} (${currentBrand?.name || 'Klien'})` : displaySop.topicText);
+
     if (!resolvedTitle) {
-      setSaveErrorMsg('Isi atau pilih Judul Konten pada Langkah 01 terlebih dahulu sebelum menyimpan skrip.');
+      setSaveErrorMsg('Isi Judul Konten atau Arahan Singkat AI terlebih dahulu sebelum menyimpan.');
       const titleInput = document.getElementById('script-builder-title-input');
       if (titleInput) titleInput.focus();
       return;
@@ -1051,28 +1715,77 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
     }
 
     const scriptText = activeFullOutputText;
-    const newCard: ContentCardItem = {
-      id: `card-${Date.now()}`,
-      brandId: currentBrand.id,
+    const snapshot: ScriptDraftSnapshot = {
       title: resolvedTitle,
-      week: 'Week 1',
-      format: 'Video',
-      platform: 'TikTok & Reels',
       pillar: pillar || 'Edukasi',
-      caption: scriptText,
-      captionSnippet: sopSevenParts.hookA.slice(0, 140),
-      notes: `SOP 7 Bagian (${outputSourceMode === 'ai' ? `Gemini AI: ${aiUsedModel}` : 'Generator Lokal'}). Hook: ${activeHookMeta.title} (${activeHookMeta.number}). Estimasi: ${pacingInfo.estimatedSeconds}s. QC: ${sopSevenParts.qcPassTotal}/12.`,
-      status: 'copywriting',
-      dueDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
-      assignee: {
-        name: 'Senior Writer',
-        role: 'Script Writer',
-        avatarBg: '#4338E8',
-      },
+      targetAudience,
+      objective,
+      targetDuration,
+      targetKeyword,
+      selectedHookType,
+      hookPrimary,
+      hookAlt1,
+      hookAlt2,
+      hookVisualText,
+      hookEmotion,
+      bridgeVisualText,
+      bridgeAudio,
+      bridgeEmotion,
+      bodyVisualText,
+      bodyAudio,
+      bodyEmotion,
+      ctaVisualText,
+      ctaAudio,
+      ctaEmotion,
+      aiBriefNotes,
+      aiGeneratedOutput,
+      aiStructuredSop,
+      aiUsedModel,
+      outputSourceMode,
     };
 
-    onCreateCard(newCard);
-    setSaveSuccessMsg('Skrip tersimpan ke Daftar Skrip di bawah dan Kalender Produksi.');
+    const existingCard =
+      !forceCreateNew && editingCardId ? savedCards.find((c) => c.id === editingCardId) : undefined;
+
+    if (existingCard && onUpdateCard) {
+      const updatedCard: ContentCardItem = {
+        ...existingCard,
+        title: resolvedTitle,
+        pillar: pillar || existingCard.pillar || 'Edukasi',
+        caption: scriptText,
+        captionSnippet: displaySop.hookA.slice(0, 140),
+        notes: `SOP 7 Bagian (${outputSourceMode === 'ai' ? `Gemini AI: ${aiUsedModel}` : 'Generator Lokal'}). Hook: ${activeHookMeta.title} (${activeHookMeta.number}). Pacing: ${displaySop.pacingLabel}. QC: ${displaySop.qcPassTotal}/${displaySop.qcEvaluations.length}.`,
+      };
+      writeDraftSnapshot(updatedCard.id, snapshot);
+      onUpdateCard(updatedCard);
+      setSaveSuccessMsg(`Perubahan skrip "${resolvedTitle}" berhasil diperbarui di Daftar Skrip dan Kalender.`);
+    } else {
+      const newId = `card-${Date.now()}`;
+      const newCard: ContentCardItem = {
+        id: newId,
+        brandId: currentBrand.id,
+        title: resolvedTitle,
+        week: 'Week 1',
+        format: 'Video',
+        platform: 'TikTok & Reels',
+        pillar: pillar || 'Edukasi',
+        caption: scriptText,
+        captionSnippet: displaySop.hookA.slice(0, 140),
+        notes: `SOP 7 Bagian (${outputSourceMode === 'ai' ? `Gemini AI: ${aiUsedModel}` : 'Generator Lokal'}). Hook: ${activeHookMeta.title} (${activeHookMeta.number}). Pacing: ${displaySop.pacingLabel}. QC: ${displaySop.qcPassTotal}/${displaySop.qcEvaluations.length}.`,
+        status: 'copywriting',
+        dueDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
+        assignee: {
+          name: 'Senior Writer',
+          role: 'Script Writer',
+          avatarBg: '#4338E8',
+        },
+      };
+      writeDraftSnapshot(newId, snapshot);
+      onCreateCard(newCard);
+      setEditingCardId(newId);
+      setSaveSuccessMsg('Skrip jadi tersimpan ke Daftar Skrip di bawah dan Kalender Produksi.');
+    }
+
     setTimeout(() => {
       setSaveSuccessMsg('');
     }, 5000);
@@ -1123,36 +1836,26 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
             </p>
           </div>
 
-          {/* Quick Client Switcher */}
-          <div style={{ background: 'rgba(255, 255, 255, 0.08)', padding: '12px 16px', borderRadius: '8px', minWidth: '240px' }}>
-            <label style={{ display: 'block', fontSize: '12px', color: '#CBD5E1', marginBottom: '4px', textTransform: 'uppercase', fontWeight: 700 }}>
+          <div style={{ background: 'rgba(255, 255, 255, 0.08)', padding: '12px 16px', borderRadius: '8px', minWidth: '250px' }}>
+            <span style={{ display: 'block', fontSize: '12px', color: '#CBD5E1', marginBottom: '6px', textTransform: 'uppercase', fontWeight: 700 }}>
               Klien Aktif
-            </label>
-            <select
-              value={currentBrand?.id || ''}
-              onChange={(e) => onSelectBrand && onSelectBrand(e.target.value)}
-              style={{
-                width: '100%',
-                background: '#FFFFFF',
-                color: '#0F172A',
-                border: 'none',
-                borderRadius: '6px',
-                padding: '8px 12px',
-                fontSize: '14px',
-                fontWeight: 600,
-                outline: 'none',
-                cursor: 'pointer',
-              }}
-            >
-              {brands.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name} ({b.code})
-                </option>
-              ))}
-            </select>
+            </span>
+            <MultipleChoiceSelector
+              variant="dropdown"
+              sheetTitle="Pilih Klien Aktif"
+              placeholder="Pilih Klien"
+              options={brands.map((b) => ({
+                value: b.id,
+                label: `${b.name} (${b.code})`,
+                description: b.category,
+                badge: b.code.slice(0, 3),
+              }))}
+              selectedValue={currentBrand?.id || ''}
+              onSelect={(brandId) => onSelectBrand && onSelectBrand(brandId)}
+            />
             {activeBrandProfile && (
               <span style={{ display: 'block', fontSize: '12px', color: '#CBD5E1', marginTop: '6px' }}>
-                {activeBrandProfile.handle} • {activeBrandProfile.category.split('(')[0]}
+                {activeBrandProfile.handle} | {activeBrandProfile.category.split('(')[0]}
               </span>
             )}
           </div>
@@ -1443,6 +2146,7 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
               <>
                 {/* Step 1: Content Brief & Sasaran Video */}
                 <div
+                  id="script-builder-editor-top"
                   style={{
                     background: '#FFFFFF',
                     borderRadius: 'var(--radius-md)',
@@ -1451,34 +2155,138 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
                     boxShadow: 'var(--shadow-sm)',
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '14px' }}>
-                    <span style={{ fontSize: '12px', fontWeight: 800, color: 'var(--primary-600)', background: 'var(--primary-50)', padding: '3px 8px', borderRadius: '4px' }}>
-                      LANGKAH 01
-                    </span>
-                    <h3 style={{ fontSize: '16px', fontWeight: 700, margin: 0, color: 'var(--navy-900)' }}>
-                      Content Brief & Pilar Sasaran
-                    </h3>
+                  {editingCardId && (
+                    <div
+                      role="status"
+                      style={{
+                        background: '#EEF0FF',
+                        border: '1px solid #4338E8',
+                        color: 'var(--navy-900)',
+                        padding: '10px 14px',
+                        borderRadius: '8px',
+                        fontSize: '13px',
+                        fontWeight: 600,
+                        marginBottom: '14px',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                        gap: '10px',
+                      }}
+                    >
+                      <span>
+                        {recalledNotice ||
+                          `Sedang mengedit draf tersimpan: "${title || sopSevenParts.topicText}". Klik Perbarui Skrip Tersimpan setelah selesai.`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleClearForFullAi}
+                        style={{
+                          background: '#FFFFFF',
+                          color: 'var(--primary-600)',
+                          border: '1px solid var(--primary-600)',
+                          borderRadius: '6px',
+                          padding: '6px 12px',
+                          fontSize: '12px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          minHeight: '44px',
+                        }}
+                      >
+                        Buat Skrip Baru (Lepas Draf)
+                      </button>
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '14px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <span style={{ fontSize: '12px', fontWeight: 800, color: 'var(--primary-600)', background: 'var(--primary-50)', padding: '3px 8px', borderRadius: '4px' }}>
+                        LANGKAH 01
+                      </span>
+                      <h3 style={{ fontSize: '16px', fontWeight: 700, margin: 0, color: 'var(--navy-900)' }}>
+                        Content Brief & Pilar Sasaran
+                      </h3>
+                    </div>
+
+                    <button
+                      type="button"
+                      className="sop-action-btn"
+                      onClick={handleClearForFullAi}
+                      title="Kosongkan seluruh kolom draft agar Gemini AI merancang topik, hook, body, dan CTA dari nol sesuai profil klien"
+                      style={{
+                        background: '#F8FAFC',
+                        color: 'var(--navy-900)',
+                        borderColor: '#CBD5E1',
+                        padding: '8px 12px',
+                        fontSize: '12px',
+                      }}
+                    >
+                      <RotateCcw size={14} aria-hidden="true" />
+                      <span>Mode Full AI (Kosongkan Draft)</span>
+                    </button>
                   </div>
 
+                  {fullAiModeNotice && (
+                    <div
+                      role="status"
+                      style={{
+                        background: 'var(--primary-50)',
+                        border: '1px solid var(--primary-100)',
+                        color: 'var(--navy-900)',
+                        padding: '10px 14px',
+                        borderRadius: '8px',
+                        fontSize: '13px',
+                        fontWeight: 600,
+                        marginBottom: '14px',
+                      }}
+                    >
+                      {fullAiModeNotice}
+                    </div>
+                  )}
+
                   <div className="script-two-col-grid">
-                    <div style={{ gridColumn: '1 / -1' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                        <label htmlFor="script-builder-title-input" style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)' }}>
-                          Judul Konten / Topik Utama *
-                        </label>
-                        <span style={{ fontSize: '12px', color: 'var(--primary-600)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
-                          <Sparkles size={13} aria-hidden="true" /> Pilihan Ganda Judul:
-                        </span>
-                      </div>
-                      <MultipleChoiceSelector
-                        options={brandChoices.titles}
-                        selectedValue={title}
-                        onSelect={(val) => {
-                          setTitle(val);
-                          setSaveErrorMsg('');
+                    <div style={{ gridColumn: '1 / -1', background: '#F8FAFC', border: '1px solid #CBD5E1', borderRadius: '8px', padding: '12px 14px' }}>
+                      <label htmlFor="script-builder-ai-notes" style={{ display: 'block', fontSize: '13px', fontWeight: 700, color: 'var(--navy-900)', marginBottom: '4px' }}>
+                        Arahan Singkat / Ide Mentah untuk AI (Opsional)
+                      </label>
+                      <p style={{ fontSize: '12px', color: 'var(--text-secondary)', margin: '0 0 8px', lineHeight: 1.4 }}>
+                        Bingung mengisi kolom di bawah? Tulis 1 kalimat santai di sini (atau kosongkan semua kolom di bawah), lalu langsung klik <strong>Generate Variasi Gemini AI</strong>.
+                      </p>
+                      <textarea
+                        id="script-builder-ai-notes"
+                        rows={2}
+                        value={aiBriefNotes}
+                        onChange={(e) => setAiBriefNotes(e.target.value)}
+                        placeholder="Contoh: bahas promo akhir bulan buat mahasiswa yang males kena macet, gaya santai, jangan terlalu jualan..."
+                        style={{
+                          width: '100%',
+                          padding: '10px 12px',
+                          borderRadius: '6px',
+                          border: '1px solid #CBD5E1',
+                          background: '#FFFFFF',
+                          fontSize: '13.5px',
+                          lineHeight: 1.45,
+                          resize: 'vertical',
                         }}
-                        layout="stack"
                       />
+                    </div>
+
+                    <div style={{ gridColumn: '1 / -1' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '6px' }}>
+                        <label htmlFor="script-builder-title-input" style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)' }}>
+                          Judul Konten / Topik Utama (Opsional jika pakai AI)
+                        </label>
+                        <MultipleChoiceSelector
+                          variant="text"
+                          triggerLabel="Pilih judul"
+                          sheetTitle="Pilih Rekomendasi Judul Konten"
+                          options={brandChoices.titles}
+                          selectedValue={title}
+                          onSelect={(val) => {
+                            setTitle(val);
+                            setSaveErrorMsg('');
+                          }}
+                        />
+                      </div>
                       <input
                         id="script-builder-title-input"
                         type="text"
@@ -1487,7 +2295,7 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
                           setTitle(e.target.value);
                           if (saveErrorMsg) setSaveErrorMsg('');
                         }}
-                        placeholder="Atau sesuaikan / ketik judul manual di sini..."
+                        placeholder="Kosongkan agar AI menentukan topik terbaik, atau ketik judul manual..."
                         style={{
                           width: '100%',
                           padding: '10px 14px',
@@ -1495,53 +2303,30 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
                           border: '1px solid var(--border)',
                           fontSize: '14px',
                           outline: 'none',
-                          marginTop: '6px',
                         }}
                       />
                     </div>
 
                     <div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                        <label style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)' }}>
-                          Pilar Konten (SOP BAB 7)
-                        </label>
-                        <span style={{ fontSize: '12px', color: 'var(--primary-600)', fontWeight: 600 }}>
-                          Pilih Pilar:
-                        </span>
-                      </div>
+                      <span style={{ display: 'block', fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '6px' }}>
+                        Pilar Konten (SOP BAB 7)
+                      </span>
                       <MultipleChoiceSelector
-                        options={activeBrandProfile?.pillars || ['Edukasi & Tips', 'Problem Solving', 'Social Proof', 'Promosi']}
+                        variant="dropdown"
+                        sheetTitle="Pilih Pilar Konten (SOP BAB 7)"
+                        placeholder="Pilih pilar konten"
+                        options={
+                          activeBrandProfile?.pillars || [
+                            'Edukasi & Tips',
+                            'Problem Solving',
+                            'Social Proof & Case Study',
+                            'Behind The Scenes',
+                            'Promosi & Penawaran',
+                          ]
+                        }
                         selectedValue={pillar}
                         onSelect={(val) => setPillar(val)}
-                        layout="pills"
                       />
-                      <select
-                        value={pillar}
-                        onChange={(e) => setPillar(e.target.value)}
-                        style={{
-                          width: '100%',
-                          padding: '8px 12px',
-                          borderRadius: '6px',
-                          border: '1px solid var(--border)',
-                          fontSize: '13px',
-                          background: '#FFFFFF',
-                          marginTop: '6px',
-                        }}
-                      >
-                        {activeBrandProfile?.pillars.map((pil) => (
-                          <option key={pil} value={pil}>
-                            {pil}
-                          </option>
-                        )) || (
-                          <>
-                            <option value="Edukasi & Tips">Edukasi & Tips</option>
-                            <option value="Problem Solving">Problem Solving</option>
-                            <option value="Social Proof">Social Proof & Case Study</option>
-                            <option value="Behind The Scenes">Behind The Scenes</option>
-                            <option value="Promosi">Promosi & Penawaran</option>
-                          </>
-                        )}
-                      </select>
                     </div>
 
                     <div>
@@ -1565,7 +2350,7 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
                               fontWeight: 700,
                               textTransform: 'capitalize',
                               cursor: 'pointer',
-                              minHeight: '38px',
+                              minHeight: '44px',
                             }}
                           >
                             {obj}
@@ -1573,34 +2358,36 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
                         ))}
                       </div>
                       <div style={{ marginTop: '10px' }}>
-                        <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                          Target Durasi Video:
-                        </label>
+                        <span style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
+                          Target Durasi Video
+                        </span>
                         <MultipleChoiceSelector
+                          variant="dropdown"
+                          sheetTitle="Pilih Target Durasi Video"
+                          placeholder="Pilih durasi"
                           options={STANDARD_DURATION_CHOICES}
                           selectedValue={targetDuration}
                           onSelect={(val) => setTargetDuration(val)}
-                          layout="pills"
                         />
                       </div>
                     </div>
 
                     <div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                        <label style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '6px' }}>
+                        <label htmlFor="script-builder-audience-input" style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)' }}>
                           Target Audiens Spesifik (Persona)
                         </label>
-                        <span style={{ fontSize: '12px', color: 'var(--primary-600)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
-                          <Sparkles size={13} /> Pilihan Persona:
-                        </span>
+                        <MultipleChoiceSelector
+                          variant="text"
+                          triggerLabel="Pilih persona"
+                          sheetTitle="Pilih Target Audiens (Persona)"
+                          options={brandChoices.audiences}
+                          selectedValue={targetAudience}
+                          onSelect={(val) => setTargetAudience(val)}
+                        />
                       </div>
-                      <MultipleChoiceSelector
-                        options={brandChoices.audiences}
-                        selectedValue={targetAudience}
-                        onSelect={(val) => setTargetAudience(val)}
-                        layout="stack"
-                      />
                       <input
+                        id="script-builder-audience-input"
                         type="text"
                         value={targetAudience}
                         onChange={(e) => setTargetAudience(e.target.value)}
@@ -1612,31 +2399,30 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
                           border: '1px solid var(--border)',
                           fontSize: '14px',
                           outline: 'none',
-                          marginTop: '6px',
                         }}
                       />
                     </div>
 
                     <div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                        <label style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '6px' }}>
+                        <label htmlFor="script-builder-keyword-input" style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)' }}>
                           Keyword Utama (SEO Sosmed Triple Mention)
                         </label>
-                        <span style={{ fontSize: '12px', color: 'var(--primary-600)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
-                          <Sparkles size={13} /> Pilihan Keyword:
-                        </span>
+                        <MultipleChoiceSelector
+                          variant="text"
+                          triggerLabel="Pilih keyword"
+                          sheetTitle="Pilih Keyword Utama SEO Sosmed"
+                          options={brandChoices.keywords}
+                          selectedValue={targetKeyword}
+                          onSelect={(val) => setTargetKeyword(val)}
+                        />
                       </div>
-                      <MultipleChoiceSelector
-                        options={brandChoices.keywords}
-                        selectedValue={targetKeyword}
-                        onSelect={(val) => setTargetKeyword(val)}
-                        layout="pills"
-                      />
                       <input
+                        id="script-builder-keyword-input"
                         type="text"
                         value={targetKeyword}
                         onChange={(e) => setTargetKeyword(e.target.value)}
-                        placeholder="Atau ketik keyword SEO manual..."
+                        placeholder="Kosongkan agar AI pilih keyword SEO otomatis, atau ketik manual..."
                         style={{
                           width: '100%',
                           padding: '10px 14px',
@@ -1644,7 +2430,6 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
                           border: '1px solid var(--border)',
                           fontSize: '14px',
                           outline: 'none',
-                          marginTop: '6px',
                         }}
                       />
                     </div>
@@ -1675,32 +2460,23 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
                     </span>
                   </div>
 
-                  {/* Hook selector chips */}
-                  <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '8px', marginBottom: '14px' }}>
-                    {HOOK_CATEGORIES.map((hook) => (
-                      <button
-                        key={hook.id}
-                        type="button"
-                        onClick={() => setSelectedHookType(hook.id)}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '6px',
-                          padding: '6px 12px',
-                          borderRadius: '20px',
-                          border: selectedHookType === hook.id ? '1px solid var(--primary-600)' : '1px solid var(--border)',
-                          background: selectedHookType === hook.id ? 'var(--primary-50)' : '#F7F8FC',
-                          color: selectedHookType === hook.id ? 'var(--primary-600)' : 'var(--text-primary)',
-                          fontSize: '12px',
-                          fontWeight: 600,
-                          whiteSpace: 'nowrap',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        <span>{hook.emoji}</span>
-                        <span>{hook.number}. {hook.title}</span>
-                      </button>
-                    ))}
+                  <div style={{ marginBottom: '14px' }}>
+                    <span style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '6px' }}>
+                      Mekanisme Hook Aktif (9 Klasifikasi SOP)
+                    </span>
+                    <MultipleChoiceSelector
+                      variant="dropdown"
+                      sheetTitle="Pilih Mekanisme Hook (SOP BAB 2)"
+                      placeholder="Pilih mekanisme hook"
+                      options={HOOK_CATEGORIES.map((hook) => ({
+                        value: hook.id,
+                        label: `${hook.number}. ${hook.title}`,
+                        description: `${hook.tagline} | Risiko: ${hook.riskLevel}`,
+                        badge: hook.number,
+                      }))}
+                      selectedValue={selectedHookType}
+                      onSelect={(hookId) => setSelectedHookType(hookId)}
+                    />
                   </div>
 
                   {/* Active Hook Formula Banner */}
@@ -1753,58 +2529,57 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
                   {/* Layered Hook Inputs (0-3 detik) */}
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
                     <div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-                        <label style={{ fontSize: '12px', fontWeight: 700, color: 'var(--navy-900)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '6px' }}>
+                        <label htmlFor="script-builder-hook-input" style={{ fontSize: '13px', fontWeight: 700, color: 'var(--navy-900)' }}>
                           1. Hook Utama (Audio / Lisan) *
                         </label>
-                        <span style={{ fontSize: '11px', color: 'var(--primary-600)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
-                          <Sparkles size={11} /> Pilihan Ganda Hook {activeHookMeta.title}:
-                        </span>
+                        <MultipleChoiceSelector
+                          variant="text"
+                          triggerLabel="Pilih hook"
+                          sheetTitle={`Pilih Rekomendasi ${activeHookMeta.title}`}
+                          options={hookPrimaryChoices}
+                          selectedValue={hookPrimary}
+                          onSelect={(val) => setHookPrimary(val)}
+                        />
                       </div>
-                      <MultipleChoiceSelector
-                        options={hookPrimaryChoices}
-                        selectedValue={hookPrimary}
-                        onSelect={(val) => setHookPrimary(val)}
-                        layout="stack"
-                      />
                       <input
+                        id="script-builder-hook-input"
                         type="text"
                         value={hookPrimary}
                         onChange={(e) => setHookPrimary(e.target.value)}
-                        placeholder={`Atau sesuaikan formula ${activeHookMeta.formula}`}
+                        placeholder="Kosongkan agar AI rancang hook otomatis sesuai formula SOP, atau ketik manual..."
                         style={{
                           width: '100%',
-                          padding: '8px 12px',
+                          padding: '10px 12px',
                           borderRadius: '6px',
                           border: '1px solid var(--border)',
-                          fontSize: '13px',
+                          fontSize: '14px',
                           outline: 'none',
-                          marginTop: '4px',
                         }}
                       />
                     </div>
 
                     <div className="script-two-col-grid">
                       <div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                          <label style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '6px' }}>
+                          <label htmlFor="script-builder-hook-visual" style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)' }}>
                             Visual & Text on Screen (Muted-First)
                           </label>
-                          <span style={{ fontSize: '12px', color: 'var(--primary-600)', fontWeight: 600 }}>
-                            Pilihan Visual:
-                          </span>
+                          <MultipleChoiceSelector
+                            variant="text"
+                            triggerLabel="Pilih visual"
+                            sheetTitle="Pilih Visual & Teks Layar Hook"
+                            options={HOOK_VISUAL_CHOICES}
+                            selectedValue={hookVisualText}
+                            onSelect={(val) => setHookVisualText(val)}
+                          />
                         </div>
-                        <MultipleChoiceSelector
-                          options={HOOK_VISUAL_CHOICES}
-                          selectedValue={hookVisualText}
-                          onSelect={(val) => setHookVisualText(val)}
-                          layout="stack"
-                        />
                         <input
+                          id="script-builder-hook-visual"
                           type="text"
                           value={hookVisualText}
                           onChange={(e) => setHookVisualText(e.target.value)}
-                          placeholder="Atau tulis arahan visual manual..."
+                          placeholder="Kosongkan agar AI rancang visual Muted-First, atau tulis manual..."
                           style={{
                             width: '100%',
                             padding: '10px 12px',
@@ -1812,27 +2587,26 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
                             border: '1px solid var(--border)',
                             fontSize: '13px',
                             outline: 'none',
-                            marginTop: '6px',
                           }}
                         />
                       </div>
 
                       <div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                          <label style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '6px' }}>
+                          <label htmlFor="script-builder-hook-emotion" style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)' }}>
                             Emosi Target & Intonasi
                           </label>
-                          <span style={{ fontSize: '12px', color: 'var(--primary-600)', fontWeight: 600 }}>
-                            Pilih Emosi:
-                          </span>
+                          <MultipleChoiceSelector
+                            variant="text"
+                            triggerLabel="Pilih emosi"
+                            sheetTitle="Pilih Emosi Target Hook"
+                            options={HOOK_EMOTION_CHOICES}
+                            selectedValue={hookEmotion}
+                            onSelect={(val) => setHookEmotion(val)}
+                          />
                         </div>
-                        <MultipleChoiceSelector
-                          options={HOOK_EMOTION_CHOICES}
-                          selectedValue={hookEmotion}
-                          onSelect={(val) => setHookEmotion(val)}
-                          layout="pills"
-                        />
                         <input
+                          id="script-builder-hook-emotion"
                           type="text"
                           value={hookEmotion}
                           onChange={(e) => setHookEmotion(e.target.value)}
@@ -1844,41 +2618,43 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
                             border: '1px solid var(--border)',
                             fontSize: '13px',
                             outline: 'none',
-                            marginTop: '6px',
                           }}
                         />
                       </div>
                     </div>
 
-                    {/* Candidate Hooks for A/B Testing */}
                     <div style={{ background: '#F7F8FC', padding: '16px', borderRadius: '8px', display: 'flex', flexDirection: 'column', gap: '12px', border: '1px solid var(--border)' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
                         <span style={{ fontSize: '12px', fontWeight: 800, color: 'var(--navy-900)', textTransform: 'uppercase' }}>
                           Kandidat Hook Cadangan (A/B Testing - SOP BAB 1.1)
                         </span>
-                        <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Klik opsi untuk memilih cadangan</span>
                       </div>
 
                       <div>
-                        <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                          Cadangan 1:
-                        </label>
-                        {hookPrimaryChoices.length > 1 && (
-                          <MultipleChoiceSelector
-                            options={hookPrimaryChoices.slice(1, 4)}
-                            selectedValue={hookAlt1}
-                            onSelect={(val) => setHookAlt1(val)}
-                            layout="pills"
-                          />
-                        )}
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '6px' }}>
+                          <label htmlFor="script-builder-hook-alt1" style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                            Cadangan 1
+                          </label>
+                          {hookPrimaryChoices.length > 1 && (
+                            <MultipleChoiceSelector
+                              variant="text"
+                              triggerLabel="Pilih cadangan 1"
+                              sheetTitle="Pilih Kandidat Hook Cadangan 1"
+                              options={hookPrimaryChoices.slice(1, 4)}
+                              selectedValue={hookAlt1}
+                              onSelect={(val) => setHookAlt1(val)}
+                            />
+                          )}
+                        </div>
                         <input
+                          id="script-builder-hook-alt1"
                           type="text"
                           value={hookAlt1}
                           onChange={(e) => setHookAlt1(e.target.value)}
                           placeholder="Kandidat Hook Cadangan 1 (Mekanisme berbeda)"
                           style={{
                             width: '100%',
-                            padding: '8px 12px',
+                            padding: '10px 12px',
                             borderRadius: '6px',
                             border: '1px solid var(--border)',
                             fontSize: '13px',
@@ -1889,28 +2665,33 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
                       </div>
 
                       <div>
-                        <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '3px' }}>
-                          Cadangan 2:
-                        </label>
-                        {hookPrimaryChoices.length > 2 && (
-                          <MultipleChoiceSelector
-                            options={hookPrimaryChoices.slice(2, 5)}
-                            selectedValue={hookAlt2}
-                            onSelect={(val) => setHookAlt2(val)}
-                            layout="pills"
-                          />
-                        )}
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '6px' }}>
+                          <label htmlFor="script-builder-hook-alt2" style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                            Cadangan 2
+                          </label>
+                          {hookPrimaryChoices.length > 2 && (
+                            <MultipleChoiceSelector
+                              variant="text"
+                              triggerLabel="Pilih cadangan 2"
+                              sheetTitle="Pilih Kandidat Hook Cadangan 2"
+                              options={hookPrimaryChoices.slice(2, 5)}
+                              selectedValue={hookAlt2}
+                              onSelect={(val) => setHookAlt2(val)}
+                            />
+                          )}
+                        </div>
                         <input
+                          id="script-builder-hook-alt2"
                           type="text"
                           value={hookAlt2}
                           onChange={(e) => setHookAlt2(e.target.value)}
                           placeholder="Kandidat Hook Cadangan 2"
                           style={{
                             width: '100%',
-                            padding: '6px 10px',
-                            borderRadius: '4px',
+                            padding: '10px 12px',
+                            borderRadius: '6px',
                             border: '1px solid var(--border)',
-                            fontSize: '12px',
+                            fontSize: '13px',
                             background: '#FFFFFF',
                             outline: 'none',
                           }}
@@ -1952,72 +2733,72 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
                     </div>
 
                     <div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '3px' }}>
-                        <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '6px' }}>
+                        <label htmlFor="script-builder-bridge-audio" style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)' }}>
                           Dialog / Audio Lisan (Bridge)
                         </label>
-                        <span style={{ fontSize: '10px', color: 'var(--primary-600)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '3px' }}>
-                          <Sparkles size={10} /> Pilihan Ganda Bridge:
-                        </span>
+                        <MultipleChoiceSelector
+                          variant="text"
+                          triggerLabel="Pilih bridge"
+                          sheetTitle="Pilih Rekomendasi Dialog Bridge"
+                          options={brandChoices.bridgeAudios || []}
+                          selectedValue={bridgeAudio}
+                          onSelect={(val) => setBridgeAudio(val)}
+                        />
                       </div>
-                      <MultipleChoiceSelector
-                        options={brandChoices.bridgeAudios || []}
-                        selectedValue={bridgeAudio}
-                        onSelect={(val) => setBridgeAudio(val)}
-                        layout="stack"
-                      />
                       <textarea
+                        id="script-builder-bridge-audio"
                         rows={2}
                         value={bridgeAudio}
                         onChange={(e) => setBridgeAudio(e.target.value)}
-                        placeholder='Atau ketik dialog bridge manual...'
-                        style={{ width: '100%', padding: '10px 12px', fontSize: '14px', borderRadius: '6px', border: '1px solid var(--border)', resize: 'vertical', marginTop: '6px', lineHeight: 1.45 }}
+                        placeholder="Kosongkan agar AI rancang dialog bridge otomatis, atau ketik manual..."
+                        style={{ width: '100%', padding: '10px 12px', fontSize: '14px', borderRadius: '6px', border: '1px solid var(--border)', resize: 'vertical', lineHeight: 1.45 }}
                       />
                     </div>
 
                     <div className="script-two-col-grid">
                       <div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                          <label style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '6px' }}>
+                          <label htmlFor="script-builder-bridge-visual" style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)' }}>
                             Visual & Text on Screen
                           </label>
-                          <span style={{ fontSize: '12px', color: 'var(--primary-600)', fontWeight: 600 }}>
-                            Pilih Visual:
-                          </span>
+                          <MultipleChoiceSelector
+                            variant="text"
+                            triggerLabel="Pilih visual"
+                            sheetTitle="Pilih Visual Bridge"
+                            options={BRIDGE_VISUAL_CHOICES}
+                            selectedValue={bridgeVisualText}
+                            onSelect={(val) => setBridgeVisualText(val)}
+                          />
                         </div>
-                        <MultipleChoiceSelector
-                          options={BRIDGE_VISUAL_CHOICES}
-                          selectedValue={bridgeVisualText}
-                          onSelect={(val) => setBridgeVisualText(val)}
-                          layout="stack"
-                        />
                         <input
+                          id="script-builder-bridge-visual"
                           type="text"
                           value={bridgeVisualText}
                           onChange={(e) => setBridgeVisualText(e.target.value)}
-                          style={{ width: '100%', padding: '8px 12px', fontSize: '13px', borderRadius: '6px', border: '1px solid var(--border)', marginTop: '6px' }}
+                          style={{ width: '100%', padding: '10px 12px', fontSize: '13px', borderRadius: '6px', border: '1px solid var(--border)' }}
                         />
                       </div>
                       <div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                          <label style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '6px' }}>
+                          <label htmlFor="script-builder-bridge-emotion" style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)' }}>
                             Emosi Target
                           </label>
-                          <span style={{ fontSize: '12px', color: 'var(--primary-600)', fontWeight: 600 }}>
-                            Pilih Emosi:
-                          </span>
+                          <MultipleChoiceSelector
+                            variant="text"
+                            triggerLabel="Pilih emosi"
+                            sheetTitle="Pilih Emosi Target Bridge"
+                            options={BRIDGE_EMOTION_CHOICES}
+                            selectedValue={bridgeEmotion}
+                            onSelect={(val) => setBridgeEmotion(val)}
+                          />
                         </div>
-                        <MultipleChoiceSelector
-                          options={BRIDGE_EMOTION_CHOICES}
-                          selectedValue={bridgeEmotion}
-                          onSelect={(val) => setBridgeEmotion(val)}
-                          layout="pills"
-                        />
                         <input
+                          id="script-builder-bridge-emotion"
                           type="text"
                           value={bridgeEmotion}
                           onChange={(e) => setBridgeEmotion(e.target.value)}
-                          style={{ width: '100%', padding: '8px 12px', fontSize: '13px', borderRadius: '6px', border: '1px solid var(--border)', marginTop: '6px' }}
+                          style={{ width: '100%', padding: '10px 12px', fontSize: '13px', borderRadius: '6px', border: '1px solid var(--border)' }}
                         />
                       </div>
                     </div>
@@ -2027,78 +2808,78 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
                   <div style={{ borderLeft: '3px solid #8B5CF6', paddingLeft: '14px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
                       <span style={{ fontSize: '14px', fontWeight: 800, color: 'var(--navy-900)' }}>
-                        3. BODY | 8–50 detik (Penyampaian Nilai Utama)
+                        3. BODY | 8-50 detik (Penyampaian Nilai Utama)
                       </span>
-                      <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Ganti visual tiap 2–4 dtk, lulus &apos;cut test&apos;</span>
+                      <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Ganti visual tiap 2-4 dtk, lulus &apos;cut test&apos;</span>
                     </div>
 
                     <div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                        <label style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '6px' }}>
+                        <label htmlFor="script-builder-body-audio" style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)' }}>
                           Isi Skrip Lisan (Body - Poin 1, 2, 3)
                         </label>
-                        <span style={{ fontSize: '12px', color: 'var(--primary-600)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '3px' }}>
-                          <Sparkles size={12} /> Pilihan Ganda Struktur Body:
-                        </span>
+                        <MultipleChoiceSelector
+                          variant="text"
+                          triggerLabel="Pilih struktur body"
+                          sheetTitle="Pilih Rekomendasi Struktur Body"
+                          options={brandChoices.bodyAudios || []}
+                          selectedValue={bodyAudio}
+                          onSelect={(val) => setBodyAudio(val)}
+                        />
                       </div>
-                      <MultipleChoiceSelector
-                        options={brandChoices.bodyAudios || []}
-                        selectedValue={bodyAudio}
-                        onSelect={(val) => setBodyAudio(val)}
-                        layout="stack"
-                      />
                       <textarea
+                        id="script-builder-body-audio"
                         rows={4}
                         value={bodyAudio}
                         onChange={(e) => setBodyAudio(e.target.value)}
-                        placeholder="Atau tulis skrip body secara manual..."
-                        style={{ width: '100%', padding: '10px 12px', fontSize: '14px', borderRadius: '6px', border: '1px solid var(--border)', resize: 'vertical', marginTop: '6px', lineHeight: 1.45 }}
+                        placeholder="Kosongkan agar AI susun poin body otomatis sesuai SOP, atau tulis manual..."
+                        style={{ width: '100%', padding: '10px 12px', fontSize: '14px', borderRadius: '6px', border: '1px solid var(--border)', resize: 'vertical', lineHeight: 1.45 }}
                       />
                     </div>
 
                     <div className="script-two-col-grid">
                       <div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                          <label style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '6px' }}>
+                          <label htmlFor="script-builder-body-visual" style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)' }}>
                             Arahan Visual / B-Roll / Teks Poin
                           </label>
-                          <span style={{ fontSize: '12px', color: 'var(--primary-600)', fontWeight: 600 }}>
-                            Pilih Visual:
-                          </span>
+                          <MultipleChoiceSelector
+                            variant="text"
+                            triggerLabel="Pilih visual"
+                            sheetTitle="Pilih Visual Body"
+                            options={BODY_VISUAL_CHOICES}
+                            selectedValue={bodyVisualText}
+                            onSelect={(val) => setBodyVisualText(val)}
+                          />
                         </div>
-                        <MultipleChoiceSelector
-                          options={BODY_VISUAL_CHOICES}
-                          selectedValue={bodyVisualText}
-                          onSelect={(val) => setBodyVisualText(val)}
-                          layout="stack"
-                        />
                         <input
+                          id="script-builder-body-visual"
                           type="text"
                           value={bodyVisualText}
                           onChange={(e) => setBodyVisualText(e.target.value)}
-                          style={{ width: '100%', padding: '8px 12px', fontSize: '13px', borderRadius: '6px', border: '1px solid var(--border)', marginTop: '6px' }}
+                          style={{ width: '100%', padding: '10px 12px', fontSize: '13px', borderRadius: '6px', border: '1px solid var(--border)' }}
                         />
                       </div>
                       <div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                          <label style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '6px' }}>
+                          <label htmlFor="script-builder-body-emotion" style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)' }}>
                             Emosi Target
                           </label>
-                          <span style={{ fontSize: '12px', color: 'var(--primary-600)', fontWeight: 600 }}>
-                            Pilih Emosi:
-                          </span>
+                          <MultipleChoiceSelector
+                            variant="text"
+                            triggerLabel="Pilih emosi"
+                            sheetTitle="Pilih Emosi Target Body"
+                            options={BODY_EMOTION_CHOICES}
+                            selectedValue={bodyEmotion}
+                            onSelect={(val) => setBodyEmotion(val)}
+                          />
                         </div>
-                        <MultipleChoiceSelector
-                          options={BODY_EMOTION_CHOICES}
-                          selectedValue={bodyEmotion}
-                          onSelect={(val) => setBodyEmotion(val)}
-                          layout="pills"
-                        />
                         <input
+                          id="script-builder-body-emotion"
                           type="text"
                           value={bodyEmotion}
                           onChange={(e) => setBodyEmotion(e.target.value)}
-                          style={{ width: '100%', padding: '8px 12px', fontSize: '13px', borderRadius: '6px', border: '1px solid var(--border)', marginTop: '6px' }}
+                          style={{ width: '100%', padding: '10px 12px', fontSize: '13px', borderRadius: '6px', border: '1px solid var(--border)' }}
                         />
                       </div>
                     </div>
@@ -2108,78 +2889,78 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
                   <div style={{ borderLeft: '3px solid #34C77B', paddingLeft: '14px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
                       <span style={{ fontSize: '14px', fontWeight: 800, color: 'var(--navy-900)' }}>
-                        4. CTA & LOOP ENDING | 50–60 detik
+                        4. CTA & LOOP ENDING | 50-60 detik
                       </span>
                       <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>1 Instruksi jelas + alasan + loop balik ke frame 1</span>
                     </div>
 
                     <div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                        <label style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '6px' }}>
+                        <label htmlFor="script-builder-cta-audio" style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)' }}>
                           Kalimat CTA (Tujuan: {objective.toUpperCase()})
                         </label>
-                        <span style={{ fontSize: '12px', color: 'var(--primary-600)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '3px' }}>
-                          <Sparkles size={12} /> Pilihan Ganda CTA ({objective}):
-                        </span>
+                        <MultipleChoiceSelector
+                          variant="text"
+                          triggerLabel={`Pilih CTA (${objective})`}
+                          sheetTitle={`Pilih Rekomendasi CTA (${objective.toUpperCase()})`}
+                          options={ctaAudioChoices}
+                          selectedValue={ctaAudio}
+                          onSelect={(val) => setCtaAudio(val)}
+                        />
                       </div>
-                      <MultipleChoiceSelector
-                        options={ctaAudioChoices}
-                        selectedValue={ctaAudio}
-                        onSelect={(val) => setCtaAudio(val)}
-                        layout="stack"
-                      />
                       <textarea
+                        id="script-builder-cta-audio"
                         rows={2}
                         value={ctaAudio}
                         onChange={(e) => setCtaAudio(e.target.value)}
-                        placeholder='Atau ketik kalimat CTA manual...'
-                        style={{ width: '100%', padding: '10px 12px', fontSize: '14px', borderRadius: '6px', border: '1px solid var(--border)', resize: 'vertical', marginTop: '6px', lineHeight: 1.45 }}
+                        placeholder="Kosongkan agar AI rancang CTA otomatis sesuai tujuan, atau ketik manual..."
+                        style={{ width: '100%', padding: '10px 12px', fontSize: '14px', borderRadius: '6px', border: '1px solid var(--border)', resize: 'vertical', lineHeight: 1.45 }}
                       />
                     </div>
 
                     <div className="script-two-col-grid">
                       <div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                          <label style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '6px' }}>
+                          <label htmlFor="script-builder-cta-visual" style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)' }}>
                             Visual & Loop Transition
                           </label>
-                          <span style={{ fontSize: '12px', color: 'var(--primary-600)', fontWeight: 600 }}>
-                            Pilih Visual:
-                          </span>
+                          <MultipleChoiceSelector
+                            variant="text"
+                            triggerLabel="Pilih visual"
+                            sheetTitle="Pilih Visual & Loop CTA"
+                            options={CTA_VISUAL_CHOICES}
+                            selectedValue={ctaVisualText}
+                            onSelect={(val) => setCtaVisualText(val)}
+                          />
                         </div>
-                        <MultipleChoiceSelector
-                          options={CTA_VISUAL_CHOICES}
-                          selectedValue={ctaVisualText}
-                          onSelect={(val) => setCtaVisualText(val)}
-                          layout="stack"
-                        />
                         <input
+                          id="script-builder-cta-visual"
                           type="text"
                           value={ctaVisualText}
                           onChange={(e) => setCtaVisualText(e.target.value)}
-                          style={{ width: '100%', padding: '8px 12px', fontSize: '13px', borderRadius: '6px', border: '1px solid var(--border)', marginTop: '6px' }}
+                          style={{ width: '100%', padding: '10px 12px', fontSize: '13px', borderRadius: '6px', border: '1px solid var(--border)' }}
                         />
                       </div>
                       <div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                          <label style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '6px' }}>
+                          <label htmlFor="script-builder-cta-emotion" style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)' }}>
                             Emosi Target
                           </label>
-                          <span style={{ fontSize: '12px', color: 'var(--primary-600)', fontWeight: 600 }}>
-                            Pilih Emosi:
-                          </span>
+                          <MultipleChoiceSelector
+                            variant="text"
+                            triggerLabel="Pilih emosi"
+                            sheetTitle="Pilih Emosi Target CTA"
+                            options={CTA_EMOTION_CHOICES}
+                            selectedValue={ctaEmotion}
+                            onSelect={(val) => setCtaEmotion(val)}
+                          />
                         </div>
-                        <MultipleChoiceSelector
-                          options={CTA_EMOTION_CHOICES}
-                          selectedValue={ctaEmotion}
-                          onSelect={(val) => setCtaEmotion(val)}
-                          layout="pills"
-                        />
                         <input
+                          id="script-builder-cta-emotion"
                           type="text"
                           value={ctaEmotion}
                           onChange={(e) => setCtaEmotion(e.target.value)}
-                          style={{ width: '100%', padding: '8px 12px', fontSize: '13px', borderRadius: '6px', border: '1px solid var(--border)', marginTop: '6px' }}
+                          style={{ width: '100%', padding: '10px 12px', fontSize: '13px', borderRadius: '6px', border: '1px solid var(--border)' }}
                         />
                       </div>
                     </div>
@@ -2191,46 +2972,78 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
                     <button
                       type="button"
                       className="sop-action-btn"
-                      onClick={() => {
-                        setOutputSourceMode('local');
-                        const el = document.getElementById('sop-seven-part-output');
-                        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      onClick={handleGenerateWithGemini}
+                      disabled={aiLoading}
+                      style={{
+                        background: aiStructuredSop || aiGeneratedOutput ? '#FFFFFF' : 'var(--primary-600)',
+                        color: aiStructuredSop || aiGeneratedOutput ? 'var(--primary-600)' : '#FFFFFF',
+                        borderColor: aiStructuredSop || aiGeneratedOutput ? 'var(--primary-600)' : 'transparent',
                       }}
+                    >
+                      {aiStructuredSop || aiGeneratedOutput ? (
+                        <CheckCircle2 size={16} aria-hidden="true" />
+                      ) : (
+                        <Sparkles size={16} aria-hidden="true" />
+                      )}
+                      <span>
+                        {aiLoading
+                          ? 'Menyusun Variasi AI...'
+                          : aiStructuredSop || aiGeneratedOutput
+                          ? 'Generate Ulang Gemini AI (Sudah Jadi)'
+                          : 'Generate Variasi Gemini AI (Free)'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="sop-action-btn"
+                      onClick={handleGenerateLocalSop}
                       style={{
                         background: 'var(--navy-900)',
                         color: '#FFFFFF',
                       }}
                     >
-                      <Eye size={16} aria-hidden="true" />
-                      <span>Lihat Output 7 Bagian di Bawah</span>
+                      <CheckCircle2 size={16} aria-hidden="true" />
+                      <span>Generate Naskah Lokal (SOP 7 Bagian)</span>
                     </button>
 
                     <button
                       type="button"
                       className="sop-action-btn"
-                      onClick={handleGenerateWithGemini}
-                      disabled={aiLoading}
-                      style={{
-                        background: 'var(--primary-600)',
-                        color: '#FFFFFF',
-                      }}
-                    >
-                      <Sparkles size={16} aria-hidden="true" />
-                      <span>{aiLoading ? 'Menyusun Variasi AI...' : 'Generate Variasi Gemini AI (Free)'}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      className="sop-action-btn"
-                      onClick={handleSaveToCalendar}
+                      onClick={() => handleSaveToCalendar(false)}
+                      disabled={!isScriptGenerated}
+                      title={
+                        isScriptGenerated
+                          ? 'Simpan naskah jadi ke Daftar Skrip dan Kalender Produksi'
+                          : 'Generate naskah (Gemini AI atau Lokal SOP) terlebih dahulu sebelum menyimpan'
+                      }
                       style={{
                         background: '#166534',
                         color: '#FFFFFF',
                       }}
                     >
                       <PlusCircle size={16} aria-hidden="true" />
-                      <span>Simpan ke Daftar Skrip & Kalender</span>
+                      <span>
+                        {editingCardId ? 'Perbarui Skrip Tersimpan' : 'Simpan ke Daftar Skrip & Kalender'}
+                      </span>
                     </button>
+
+                    {editingCardId && (
+                      <button
+                        type="button"
+                        className="sop-action-btn"
+                        onClick={() => handleSaveToCalendar(true)}
+                        disabled={!isScriptGenerated}
+                        style={{
+                          background: '#FFFFFF',
+                          color: '#166534',
+                          borderColor: '#166534',
+                        }}
+                      >
+                        <PlusCircle size={16} aria-hidden="true" />
+                        <span>Simpan sebagai Baru</span>
+                      </button>
+                    )}
 
                     <button
                       type="button"
@@ -2247,6 +3060,79 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
                       <span>{copiedPrompt ? 'Master Prompt Tersalin' : 'Salin Master Prompt Manual'}</span>
                     </button>
                   </div>
+
+                  {(aiStructuredSop || aiGeneratedOutput) && !aiLoading && (
+                    <div
+                      role="status"
+                      aria-live="polite"
+                      style={{
+                        background: '#E6F7EE',
+                        border: '1px solid #86EFAC',
+                        color: '#166534',
+                        padding: '10px 14px',
+                        borderRadius: '8px',
+                        fontSize: '13px',
+                        fontWeight: 600,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        flexWrap: 'wrap',
+                        gap: '10px',
+                      }}
+                    >
+                      <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <CheckCircle2 size={16} aria-hidden="true" />
+                        <span>
+                          Hasil Gemini AI ({aiUsedModel || 'gemini'}) sudah selesai digenerate
+                          {aiGeneratedAt ? ` pukul ${aiGeneratedAt}` : ''}. Tidak perlu klik generate lagi kecuali ingin membuat versi baru.
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOutputSourceMode('ai');
+                          const el = document.getElementById('sop-seven-part-output');
+                          if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                        }}
+                        style={{
+                          background: '#166534',
+                          color: '#FFFFFF',
+                          border: 'none',
+                          borderRadius: '6px',
+                          padding: '8px 14px',
+                          fontSize: '12px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          minHeight: '44px',
+                        }}
+                      >
+                        Lihat Hasil AI di Bawah
+                      </button>
+                    </div>
+                  )}
+
+                  {!isScriptGenerated && (
+                    <div
+                      role="note"
+                      style={{
+                        background: '#FFF4DC',
+                        border: '1px solid #FCD34D',
+                        color: '#92400E',
+                        padding: '10px 14px',
+                        borderRadius: '8px',
+                        fontSize: '13px',
+                        fontWeight: 600,
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '8px',
+                      }}
+                    >
+                      <Info size={16} aria-hidden="true" />
+                      <span>
+                        Tombol Simpan terkunci sampai naskah digenerate. Klik <strong>Generate Variasi Gemini AI</strong> atau <strong>Generate Naskah Lokal (SOP 7 Bagian)</strong> terlebih dahulu agar naskah berstatus jadi.
+                      </span>
+                    </div>
+                  )}
 
                   {saveErrorMsg && (
                     <div
@@ -2726,7 +3612,7 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '6px' }}>
                   <span
                     style={{
-                      background: outputSourceMode === 'ai' && aiGeneratedOutput ? '#166534' : 'var(--primary-600)',
+                      background: isScriptGenerated ? '#166534' : '#92400E',
                       color: '#FFFFFF',
                       padding: '3px 10px',
                       borderRadius: '6px',
@@ -2736,19 +3622,21 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
                       textTransform: 'uppercase',
                     }}
                   >
-                    {outputSourceMode === 'ai' && aiGeneratedOutput
-                      ? `Variasi Gemini AI (${aiUsedModel})`
-                      : 'Output Lokal SOP v2.0 (Aktif Tanpa API)'}
+                    {isScriptGenerated
+                      ? `Siap Disimpan: ${generatedSourceLabel || 'Naskah Jadi'}`
+                      : 'Draft Preview: Belum Digenerate (Belum Bisa Disimpan)'}
                   </span>
                   <span style={{ fontSize: '12px', color: '#CBD5E1' }}>
                     {sopSevenParts.brandName} ({sopSevenParts.handle})
                   </span>
                 </div>
                 <h3 id="sop-output-heading" style={{ fontSize: '19px', fontWeight: 800, margin: 0, color: '#FFFFFF' }}>
-                  Hasil Naskah Lengkap SOP 7 Bagian: {sopSevenParts.topicText}
+                  Hasil Naskah Lengkap SOP 7 Bagian: {displaySop.topicText}
                 </h3>
                 <p style={{ fontSize: '13px', color: '#CBD5E1', margin: '4px 0 0', maxWidth: '720px', lineHeight: 1.45 }}>
-                  Seluruh 7 bagian di bawah ini otomatis tersusun dari pilihan form dan profil klien tanpa membutuhkan token berbayar. Jika ingin variasi kalimat baru dari Gemini Free Tier, hubungkan key gratis Google AI Studio.
+                  {displaySop.isAiStructured
+                    ? `Disusun otomatis oleh Gemini AI (${aiUsedModel}) mengikuti SOP v2.0. Keyword SEO: "${displaySop.keywordText}".`
+                    : 'Preview 7 bagian lokal dari pilihan form dan profil klien. Klik Generate Variasi Gemini AI atau Generate Naskah Lokal SOP agar siap disimpan dan dicetak PDF.'}
                 </p>
               </div>
 
@@ -2770,6 +3658,8 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
                   type="button"
                   className="sop-action-btn"
                   onClick={handleDownloadScript}
+                  disabled={!isScriptGenerated}
+                  title={isScriptGenerated ? 'Unduh dokumen 7 bagian hasil akhir (.txt)' : 'Generate naskah terlebih dahulu sebelum mengunduh'}
                   style={{
                     background: 'rgba(255, 255, 255, 0.12)',
                     color: '#FFFFFF',
@@ -2784,6 +3674,12 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
                   type="button"
                   className="sop-action-btn"
                   onClick={handlePrintSopDocument}
+                  disabled={!isScriptGenerated}
+                  title={
+                    isScriptGenerated
+                      ? 'Cetak atau simpan hasil akhir 7 bagian ini menjadi PDF bersih'
+                      : 'Generate naskah terlebih dahulu agar PDF mencetak hasil jadi (bukan draf)'
+                  }
                   style={{
                     background: 'rgba(255, 255, 255, 0.12)',
                     color: '#FFFFFF',
@@ -2797,14 +3693,20 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
                 <button
                   type="button"
                   className="sop-action-btn"
-                  onClick={handleSaveToCalendar}
+                  onClick={() => handleSaveToCalendar(false)}
+                  disabled={!isScriptGenerated}
+                  title={
+                    isScriptGenerated
+                      ? 'Simpan naskah jadi ke Daftar Skrip dan Kalender'
+                      : 'Generate naskah (Gemini AI atau Lokal SOP) terlebih dahulu sebelum menyimpan'
+                  }
                   style={{
                     background: 'var(--primary-600)',
                     color: '#FFFFFF',
                   }}
                 >
                   <PlusCircle size={16} aria-hidden="true" />
-                  <span>Simpan Skrip</span>
+                  <span>{editingCardId ? 'Perbarui Skrip' : 'Simpan Skrip'}</span>
                 </button>
               </div>
             </div>
@@ -2826,18 +3728,18 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
                 <button
                   type="button"
                   className="sop-action-btn"
-                  onClick={() => setOutputSourceMode('local')}
+                  onClick={handleGenerateLocalSop}
                   style={{
-                    background: outputSourceMode === 'local' ? '#FFFFFF' : 'rgba(255, 255, 255, 0.08)',
-                    color: outputSourceMode === 'local' ? 'var(--navy-900)' : '#E2E8F0',
+                    background: outputSourceMode === 'local' && isScriptGenerated ? '#FFFFFF' : 'rgba(255, 255, 255, 0.08)',
+                    color: outputSourceMode === 'local' && isScriptGenerated ? 'var(--navy-900)' : '#E2E8F0',
                     padding: '8px 14px',
                   }}
                 >
                   <Layers size={15} aria-hidden="true" />
-                  <span>Mode Lokal SOP (Instan, Rp 0)</span>
+                  <span>Generate Naskah Lokal SOP (Rp 0)</span>
                 </button>
 
-                {aiGeneratedOutput && (
+                {(aiStructuredSop || aiGeneratedOutput) && (
                   <button
                     type="button"
                     className="sop-action-btn"
@@ -2850,6 +3752,23 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
                   >
                     <Sparkles size={15} aria-hidden="true" />
                     <span>Hasil Variasi Gemini AI</span>
+                  </button>
+                )}
+
+                {aiStructuredSop && (
+                  <button
+                    type="button"
+                    className="sop-action-btn"
+                    onClick={handleApplyAiToForm}
+                    style={{
+                      background: 'rgba(255, 255, 255, 0.12)',
+                      color: '#FFFFFF',
+                      borderColor: 'rgba(255, 255, 255, 0.25)',
+                      padding: '8px 14px',
+                    }}
+                  >
+                    <FileText size={15} aria-hidden="true" />
+                    <span>Terapkan ke Form Editor</span>
                   </button>
                 )}
               </div>
@@ -2882,13 +3801,24 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
                   onClick={handleGenerateWithGemini}
                   disabled={aiLoading}
                   style={{
-                    background: '#166534',
+                    background: aiStructuredSop || aiGeneratedOutput ? 'rgba(255, 255, 255, 0.14)' : '#166534',
                     color: '#FFFFFF',
+                    borderColor: aiStructuredSop || aiGeneratedOutput ? 'rgba(255, 255, 255, 0.35)' : 'transparent',
                     padding: '8px 16px',
                   }}
                 >
-                  <Sparkles size={15} aria-hidden="true" />
-                  <span>{aiLoading ? 'Memproses...' : 'Generate Variasi Gemini AI'}</span>
+                  {aiStructuredSop || aiGeneratedOutput ? (
+                    <CheckCircle2 size={15} aria-hidden="true" />
+                  ) : (
+                    <Sparkles size={15} aria-hidden="true" />
+                  )}
+                  <span>
+                    {aiLoading
+                      ? 'Memproses...'
+                      : aiStructuredSop || aiGeneratedOutput
+                      ? 'Generate Ulang AI (Sudah Jadi)'
+                      : 'Generate Variasi Gemini AI'}
+                  </span>
                 </button>
               </div>
             </div>
@@ -2990,7 +3920,32 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
             )}
           </div>
 
-          {/* Indikator Loading & Error Gemini AI */}
+          {/* Indikator Sukses, Loading & Error Gemini AI */}
+          {!aiLoading && !aiError && outputSourceMode === 'ai' && (aiStructuredSop || aiGeneratedOutput) && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="no-print"
+              style={{
+                padding: '12px 20px',
+                background: '#E6F7EE',
+                borderBottom: '1px solid #86EFAC',
+                color: '#166534',
+                fontSize: '13px',
+                fontWeight: 700,
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                flexWrap: 'wrap',
+              }}
+            >
+              <CheckCircle2 size={16} aria-hidden="true" />
+              <span>
+                Hasil Gemini AI ({aiUsedModel || 'gemini'}) sudah jadi{aiGeneratedAt ? ` pukul ${aiGeneratedAt}` : ''} dan ditampilkan pada 7 bagian di bawah. Kamu bisa langsung klik Simpan Skrip atau Cetak / Simpan PDF.
+              </span>
+            </div>
+          )}
+
           {aiLoading && (
             <div
               role="status"
@@ -3055,8 +4010,8 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
             </div>
           )}
 
-          {/* Tampilan Hasil Variasi Gemini AI jika dipilih */}
-          {outputSourceMode === 'ai' && aiGeneratedOutput ? (
+          {/* Fallback teks mentah hanya untuk arsip lama tanpa struktur JSON */}
+          {outputSourceMode === 'ai' && !aiStructuredSop && aiGeneratedOutput ? (
             <div className="sop-output-body">
               <div
                 style={{
@@ -3086,7 +4041,7 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
                   { id: 4, label: '4. Target KPI' },
                   { id: 5, label: '5. Distribusi 3 Level' },
                   { id: 6, label: '6. Caption & Hashtag' },
-                  { id: 7, label: '7. Berkas Produksi' },
+                  { id: 7, label: '7. Lembar Approval' },
                 ].map((tab) => (
                   <button
                     key={tab.id}
@@ -3104,21 +4059,21 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
               <div className="sop-output-body">
                 {/* BAGIAN 1: TIGA PILIHAN HOOK + ALASAN RETENSI */}
                 {(activeSopSectionFilter === 0 || activeSopSectionFilter === 1) && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                  <div className="sop-print-block" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
                       <h4 style={{ fontSize: '16px', fontWeight: 800, color: 'var(--navy-900)', margin: 0 }}>
                         Bagian 1: Tiga Pilihan Hook ({activeHookMeta.title}) & Analisis Retensi 3 Detik
                       </h4>
                       <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--primary-600)', background: 'var(--primary-50)', padding: '4px 10px', borderRadius: '6px' }}>
-                        Formula: {activeHookMeta.formula}
+                        SEO Keyword: {displaySop.keywordText}
                       </span>
                     </div>
 
                     <div className="sop-hooks-three-grid">
                       {[
-                        { label: 'Opsi A (Pilihan Utama)', text: sopSevenParts.hookA, isPrimary: true },
-                        { label: 'Opsi B (Alternatif Uji A/B)', text: sopSevenParts.hookB, isPrimary: false },
-                        { label: 'Opsi C (Sudut Pandang Cadangan)', text: sopSevenParts.hookC, isPrimary: false },
+                        { label: 'Opsi A (Pilihan Utama)', text: displaySop.hookA, isPrimary: true },
+                        { label: 'Opsi B (Alternatif Uji A/B)', text: displaySop.hookB, isPrimary: false },
+                        { label: 'Opsi C (Sudut Pandang Cadangan)', text: displaySop.hookC, isPrimary: false },
                       ].map((opt, idx) => (
                         <div
                           key={idx}
@@ -3177,20 +4132,20 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
                     </div>
 
                     <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '8px', padding: '12px 14px', fontSize: '13px', color: 'var(--text-primary)', lineHeight: 1.5 }}>
-                      <strong>Alasan Psikologis Retensi 3 Detik Awal:</strong> {sopSevenParts.retentionReason}
+                      <strong>Alasan Psikologis Retensi 3 Detik Awal:</strong> {displaySop.retentionReason}
                     </div>
                   </div>
                 )}
 
                 {/* BAGIAN 2: TABEL PRODUKSI STANDAR 5 KOLOM */}
                 {(activeSopSectionFilter === 0 || activeSopSectionFilter === 2) && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  <div className="sop-print-block" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
                       <h4 style={{ fontSize: '16px', fontWeight: 800, color: 'var(--navy-900)', margin: 0 }}>
                         Bagian 2: Skrip Lengkap Tabel Produksi 5 Kolom (Standar BAB 3.2)
                       </h4>
                       <span style={{ fontSize: '12px', fontWeight: 700, color: '#166534', background: '#E6F7EE', padding: '4px 10px', borderRadius: '6px' }}>
-                        Estimasi Pacing: {pacingInfo.totalWords} kata (~{pacingInfo.estimatedSeconds} dtk)
+                        Pacing: {displaySop.pacingLabel}
                       </span>
                     </div>
 
@@ -3198,41 +4153,41 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
                       <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px', textAlign: 'left', minWidth: '640px' }}>
                         <thead>
                           <tr style={{ background: '#F1F5F9', borderBottom: '1px solid #CBD5E1' }}>
-                            <th style={{ padding: '12px 14px', fontWeight: 800, color: 'var(--navy-900)', width: '14%' }}>Bagian</th>
+                            <th style={{ padding: '12px 14px', fontWeight: 800, color: 'var(--navy-900)', width: '13%' }}>Bagian</th>
                             <th style={{ padding: '12px 14px', fontWeight: 800, color: 'var(--navy-900)', width: '11%' }}>Durasi</th>
                             <th style={{ padding: '12px 14px', fontWeight: 800, color: 'var(--navy-900)', width: '28%' }}>Visual & Teks Layar (TOS)</th>
-                            <th style={{ padding: '12px 14px', fontWeight: 800, color: 'var(--navy-900)', width: '32%' }}>Audio / Dialog / VO</th>
+                            <th style={{ padding: '12px 14px', fontWeight: 800, color: 'var(--navy-900)', width: '33%' }}>Audio / Dialog / VO</th>
                             <th style={{ padding: '12px 14px', fontWeight: 800, color: 'var(--navy-900)', width: '15%' }}>Emosi & Delivery</th>
                           </tr>
                         </thead>
                         <tbody>
                           <tr style={{ borderBottom: '1px solid var(--border)' }}>
                             <td style={{ padding: '12px 14px', fontWeight: 800, color: '#92400E' }}>1. HOOK</td>
-                            <td style={{ padding: '12px 14px', color: 'var(--text-secondary)' }}>0-3 dtk</td>
-                            <td style={{ padding: '12px 14px', color: 'var(--text-primary)', lineHeight: 1.45 }}>{sopSevenParts.hookVis}</td>
-                            <td style={{ padding: '12px 14px', color: 'var(--navy-900)', fontWeight: 700, lineHeight: 1.45 }}>&ldquo;{sopSevenParts.hookA}&rdquo;</td>
-                            <td style={{ padding: '12px 14px', color: 'var(--text-secondary)' }}>{hookEmotion}</td>
+                            <td style={{ padding: '12px 14px', color: 'var(--text-secondary)' }}>{displaySop.beats.hook.duration}</td>
+                            <td style={{ padding: '12px 14px', color: 'var(--text-primary)', whiteSpace: 'pre-line', lineHeight: 1.45 }}>{displaySop.beats.hook.visual}</td>
+                            <td style={{ padding: '12px 14px', color: 'var(--navy-900)', fontWeight: 700, whiteSpace: 'pre-line', lineHeight: 1.45 }}>&ldquo;{displaySop.beats.hook.audio}&rdquo;</td>
+                            <td style={{ padding: '12px 14px', color: 'var(--text-secondary)', whiteSpace: 'pre-line' }}>{displaySop.beats.hook.emotion}</td>
                           </tr>
                           <tr style={{ borderBottom: '1px solid var(--border)' }}>
                             <td style={{ padding: '12px 14px', fontWeight: 800, color: '#1D4ED8' }}>2. BRIDGE</td>
-                            <td style={{ padding: '12px 14px', color: 'var(--text-secondary)' }}>3-8 dtk</td>
-                            <td style={{ padding: '12px 14px', color: 'var(--text-primary)', lineHeight: 1.45 }}>{bridgeVisualText}</td>
-                            <td style={{ padding: '12px 14px', color: 'var(--navy-900)', lineHeight: 1.45 }}>&ldquo;{sopSevenParts.bridgeAud}&rdquo;</td>
-                            <td style={{ padding: '12px 14px', color: 'var(--text-secondary)' }}>{bridgeEmotion}</td>
+                            <td style={{ padding: '12px 14px', color: 'var(--text-secondary)' }}>{displaySop.beats.bridge.duration}</td>
+                            <td style={{ padding: '12px 14px', color: 'var(--text-primary)', whiteSpace: 'pre-line', lineHeight: 1.45 }}>{displaySop.beats.bridge.visual}</td>
+                            <td style={{ padding: '12px 14px', color: 'var(--navy-900)', whiteSpace: 'pre-line', lineHeight: 1.45 }}>&ldquo;{displaySop.beats.bridge.audio}&rdquo;</td>
+                            <td style={{ padding: '12px 14px', color: 'var(--text-secondary)', whiteSpace: 'pre-line' }}>{displaySop.beats.bridge.emotion}</td>
                           </tr>
                           <tr style={{ borderBottom: '1px solid var(--border)' }}>
                             <td style={{ padding: '12px 14px', fontWeight: 800, color: 'var(--primary-600)' }}>3. BODY</td>
-                            <td style={{ padding: '12px 14px', color: 'var(--text-secondary)' }}>8-50 dtk</td>
-                            <td style={{ padding: '12px 14px', color: 'var(--text-primary)', lineHeight: 1.45 }}>{bodyVisualText}</td>
-                            <td style={{ padding: '12px 14px', color: 'var(--navy-900)', whiteSpace: 'pre-line', lineHeight: 1.45 }}>{sopSevenParts.bodyAud}</td>
-                            <td style={{ padding: '12px 14px', color: 'var(--text-secondary)' }}>{bodyEmotion}</td>
+                            <td style={{ padding: '12px 14px', color: 'var(--text-secondary)' }}>{displaySop.beats.body.duration}</td>
+                            <td style={{ padding: '12px 14px', color: 'var(--text-primary)', whiteSpace: 'pre-line', lineHeight: 1.45 }}>{displaySop.beats.body.visual}</td>
+                            <td style={{ padding: '12px 14px', color: 'var(--navy-900)', whiteSpace: 'pre-line', lineHeight: 1.45 }}>{displaySop.beats.body.audio}</td>
+                            <td style={{ padding: '12px 14px', color: 'var(--text-secondary)', whiteSpace: 'pre-line' }}>{displaySop.beats.body.emotion}</td>
                           </tr>
                           <tr>
                             <td style={{ padding: '12px 14px', fontWeight: 800, color: '#166534' }}>4. CTA & LOOP</td>
-                            <td style={{ padding: '12px 14px', color: 'var(--text-secondary)' }}>50-60 dtk</td>
-                            <td style={{ padding: '12px 14px', color: 'var(--text-primary)', lineHeight: 1.45 }}>{ctaVisualText}</td>
-                            <td style={{ padding: '12px 14px', color: 'var(--navy-900)', fontWeight: 700, lineHeight: 1.45 }}>&ldquo;{sopSevenParts.ctaAud}&rdquo;</td>
-                            <td style={{ padding: '12px 14px', color: 'var(--text-secondary)' }}>{ctaEmotion}</td>
+                            <td style={{ padding: '12px 14px', color: 'var(--text-secondary)' }}>{displaySop.beats.cta.duration}</td>
+                            <td style={{ padding: '12px 14px', color: 'var(--text-primary)', whiteSpace: 'pre-line', lineHeight: 1.45 }}>{displaySop.beats.cta.visual}</td>
+                            <td style={{ padding: '12px 14px', color: 'var(--navy-900)', fontWeight: 700, whiteSpace: 'pre-line', lineHeight: 1.45 }}>&ldquo;{displaySop.beats.cta.audio}&rdquo;</td>
+                            <td style={{ padding: '12px 14px', color: 'var(--text-secondary)', whiteSpace: 'pre-line' }}>{displaySop.beats.cta.emotion}</td>
                           </tr>
                         </tbody>
                       </table>
@@ -3240,12 +4195,12 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
                   </div>
                 )}
 
-                {/* BAGIAN 3: EVALUASI QC OTOMATIS 12 POIN */}
+                {/* BAGIAN 3: EVALUASI QC OTOMATIS */}
                 {(activeSopSectionFilter === 0 || activeSopSectionFilter === 3) && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  <div className="sop-print-block" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
                       <h4 style={{ fontSize: '16px', fontWeight: 800, color: 'var(--navy-900)', margin: 0 }}>
-                        Bagian 3: Evaluasi QC Naskah Otomatis (BAB 3.3)
+                        Bagian 3: Evaluasi QC Naskah Mandiri (BAB 3.3)
                       </h4>
                       <span
                         style={{
@@ -3253,18 +4208,20 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
                           fontWeight: 700,
                           padding: '4px 10px',
                           borderRadius: '6px',
-                          background: sopSevenParts.qcPassTotal >= 10 ? '#E6F7EE' : '#FFF4DC',
-                          color: sopSevenParts.qcPassTotal >= 10 ? '#166534' : '#92400E',
+                          background:
+                            displaySop.qcPassTotal >= Math.ceil(displaySop.qcEvaluations.length * 0.8) ? '#E6F7EE' : '#FFF4DC',
+                          color:
+                            displaySop.qcPassTotal >= Math.ceil(displaySop.qcEvaluations.length * 0.8) ? '#166534' : '#92400E',
                         }}
                       >
-                        {sopSevenParts.qcPassTotal}/12 Kriteria Terpenuhi
+                        {displaySop.qcPassTotal}/{displaySop.qcEvaluations.length} Kriteria Terpenuhi
                       </span>
                     </div>
 
                     <div className="sop-two-up-grid">
-                      {sopSevenParts.qcEvaluations.map((item) => (
+                      {displaySop.qcEvaluations.map((item, idx) => (
                         <div
-                          key={item.code}
+                          key={`${item.code}-${idx}`}
                           style={{
                             border: '1px solid #E2E8F0',
                             borderRadius: '8px',
@@ -3304,7 +4261,7 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
 
                 {/* BAGIAN 4: TABEL TARGET KPI SEBELUM PRODUKSI */}
                 {(activeSopSectionFilter === 0 || activeSopSectionFilter === 4) && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  <div className="sop-print-block" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                     <div>
                       <h4 style={{ fontSize: '16px', fontWeight: 800, color: 'var(--navy-900)', margin: 0 }}>
                         Bagian 4: Tabel Target Acuan KPI Sebelum Produksi (Standar SOP BAB 4.2)
@@ -3318,19 +4275,17 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
                       <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px', textAlign: 'left', minWidth: '580px' }}>
                         <thead>
                           <tr style={{ background: '#F1F5F9', borderBottom: '1px solid #CBD5E1' }}>
-                            <th style={{ padding: '10px 14px', fontWeight: 800, color: 'var(--navy-900)' }}>Hierarki KPI</th>
-                            <th style={{ padding: '10px 14px', fontWeight: 800, color: 'var(--navy-900)' }}>Metrik Evaluasi</th>
-                            <th style={{ padding: '10px 14px', fontWeight: 800, color: 'var(--navy-900)' }}>Target Acuan SOP</th>
-                            <th style={{ padding: '10px 14px', fontWeight: 800, color: 'var(--navy-900)' }}>Fokus Konten Ini</th>
+                            <th style={{ padding: '10px 14px', fontWeight: 800, color: 'var(--navy-900)', width: '28%' }}>Komponen (BAB 4.2)</th>
+                            <th style={{ padding: '10px 14px', fontWeight: 800, color: 'var(--navy-900)', width: '38%' }}>Detail / Target Minimum SOP</th>
+                            <th style={{ padding: '10px 14px', fontWeight: 800, color: 'var(--navy-900)', width: '34%' }}>Catatan / Dasar Penetapan</th>
                           </tr>
                         </thead>
                         <tbody>
-                          {sopSevenParts.kpiRows.map((row, idx) => (
-                            <tr key={idx} style={{ borderBottom: idx < sopSevenParts.kpiRows.length - 1 ? '1px solid var(--border)' : 'none' }}>
-                              <td style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--navy-900)' }}>{row.tier}</td>
-                              <td style={{ padding: '10px 14px', color: 'var(--text-primary)' }}>{row.metric}</td>
-                              <td style={{ padding: '10px 14px', fontWeight: 700, color: '#166534' }}>{row.target}</td>
-                              <td style={{ padding: '10px 14px', color: 'var(--text-secondary)' }}>{row.rationale}</td>
+                          {displaySop.kpiRows.map((row, idx) => (
+                            <tr key={idx} style={{ borderBottom: idx < displaySop.kpiRows.length - 1 ? '1px solid var(--border)' : 'none' }}>
+                              <td style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--navy-900)' }}>{row.component}</td>
+                              <td style={{ padding: '10px 14px', fontWeight: 600, color: '#166534' }}>{row.detail}</td>
+                              <td style={{ padding: '10px 14px', color: 'var(--text-secondary)' }}>{row.note}</td>
                             </tr>
                           ))}
                         </tbody>
@@ -3341,7 +4296,7 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
 
                 {/* BAGIAN 5: STRATEGI DISTRIBUSI 3 LEVEL */}
                 {(activeSopSectionFilter === 0 || activeSopSectionFilter === 5) && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  <div className="sop-print-block" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                     <h4 style={{ fontSize: '16px', fontWeight: 800, color: 'var(--navy-900)', margin: 0 }}>
                       Bagian 5: Rekomendasi Distribusi 3 Level, Cover & Pinned Comment (BAB 5)
                     </h4>
@@ -3352,7 +4307,7 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
                           Level 1: Akun Utama & Golden Hour
                         </span>
                         <p style={{ fontSize: '13px', color: 'var(--text-primary)', margin: 0, lineHeight: 1.45 }}>
-                          {sopSevenParts.distributionPlan.level1}
+                          {displaySop.distributionPlan.level1}
                         </p>
                       </div>
                       <div style={{ border: '1px solid #CBD5E1', borderRadius: '8px', padding: '14px', background: '#FFFFFF' }}>
@@ -3360,7 +4315,7 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
                           Level 2: Clipper & Media Promote
                         </span>
                         <p style={{ fontSize: '13px', color: 'var(--text-primary)', margin: 0, lineHeight: 1.45 }}>
-                          {sopSevenParts.distributionPlan.level2}
+                          {displaySop.distributionPlan.level2}
                         </p>
                       </div>
                       <div style={{ border: '1px solid #CBD5E1', borderRadius: '8px', padding: '14px', background: '#FFFFFF' }}>
@@ -3368,7 +4323,7 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
                           Level 3: Komunitas & WhatsApp
                         </span>
                         <p style={{ fontSize: '13px', color: 'var(--text-primary)', margin: 0, lineHeight: 1.45 }}>
-                          {sopSevenParts.distributionPlan.level3}
+                          {displaySop.distributionPlan.level3}
                         </p>
                       </div>
                     </div>
@@ -3379,7 +4334,7 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
                           Teks Cover Thumbnail (9:16 Safe Zone)
                         </span>
                         <strong style={{ fontSize: '14px', color: 'var(--navy-900)' }}>
-                          {sopSevenParts.distributionPlan.coverThumbnailText}
+                          {displaySop.distributionPlan.coverThumbnailText}
                         </strong>
                       </div>
                       <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '8px', padding: '12px 14px' }}>
@@ -3387,7 +4342,7 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
                           Draft Pinned Comment Pertama
                         </span>
                         <span style={{ fontSize: '13px', color: 'var(--text-primary)', lineHeight: 1.45 }}>
-                          {sopSevenParts.distributionPlan.pinnedCommentText}
+                          {displaySop.distributionPlan.pinnedCommentText}
                         </span>
                       </div>
                     </div>
@@ -3396,15 +4351,15 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
 
                 {/* BAGIAN 6: DUA OPSI CAPTION SIAP POSTING */}
                 {(activeSopSectionFilter === 0 || activeSopSectionFilter === 6) && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  <div className="sop-print-block" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                     <h4 style={{ fontSize: '16px', fontWeight: 800, color: 'var(--navy-900)', margin: 0 }}>
                       Bagian 6: Caption Siap Posting TikTok & Reels (Beserta Keyword & Hashtag)
                     </h4>
 
                     <div className="sop-two-up-grid">
                       {[
-                        { key: 'capA', title: 'Opsi A: Ringkas & Direct SEO', body: sopSevenParts.captionA },
-                        { key: 'capB', title: 'Opsi B: Storytelling & Pemicu Diskusi', body: sopSevenParts.captionB },
+                        { key: 'capA', title: 'Opsi A: Ringkas & Direct SEO', body: displaySop.captionA },
+                        { key: 'capB', title: 'Opsi B: Storytelling & Pemicu Diskusi', body: displaySop.captionB },
                       ].map((cap) => (
                         <div
                           key={cap.key}
@@ -3468,17 +4423,57 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
                   </div>
                 )}
 
-                {/* BAGIAN 7: DOKUMEN BERKAS UTUH SIAP PRODUKSI */}
+                {/* BAGIAN 7: LEMBAR PERSETUJUAN CREATIVE DIRECTOR & BERKAS PRODUKSI */}
                 {(activeSopSectionFilter === 0 || activeSopSectionFilter === 7) && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-                      <div>
-                        <h4 style={{ fontSize: '16px', fontWeight: 800, color: 'var(--navy-900)', margin: 0 }}>
-                          Bagian 7: Berkas Dokumen Utuh Siap Produksi & Approval CD
-                        </h4>
-                        <p style={{ fontSize: '12px', color: 'var(--text-secondary)', margin: '3px 0 0' }}>
-                          Gunakan tombol Cetak / Simpan PDF di atas untuk mengekspor lembar produksi ini menjadi berkas PDF bersih.
-                        </p>
+                  <div className="sop-print-block" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                    <div>
+                      <h4 style={{ fontSize: '16px', fontWeight: 800, color: 'var(--navy-900)', margin: 0 }}>
+                        Bagian 7: Lembar Persetujuan Creative Director & Catatan Produksi
+                      </h4>
+                      <p className="no-print" style={{ fontSize: '12px', color: 'var(--text-secondary)', margin: '3px 0 0' }}>
+                        Klik tombol Cetak / Simpan PDF di pojok kanan atas panel ini untuk menyimpan seluruh 7 bagian sebagai berkas PDF produksi bersih.
+                      </p>
+                    </div>
+
+                    <div
+                      style={{
+                        border: '1px solid #CBD5E1',
+                        borderRadius: '8px',
+                        padding: '16px',
+                        background: '#F8FAFC',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '10px',
+                      }}
+                    >
+                      <div className="sop-two-up-grid">
+                        <div style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '6px', padding: '12px' }}>
+                          <span style={{ fontSize: '11px', fontWeight: 800, color: 'var(--text-secondary)', textTransform: 'uppercase', display: 'block', marginBottom: '4px' }}>
+                            Status Kesiapan QC
+                          </span>
+                          <strong style={{ fontSize: '13px', color: '#166534' }}>
+                            {displaySop.approvalSheet.statusSummary}
+                          </strong>
+                        </div>
+                        <div style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '6px', padding: '12px' }}>
+                          <span style={{ fontSize: '11px', fontWeight: 800, color: 'var(--text-secondary)', textTransform: 'uppercase', display: 'block', marginBottom: '4px' }}>
+                            Ketentuan Revisi & SLA (BAB 1.2)
+                          </span>
+                          <span style={{ fontSize: '13px', color: 'var(--text-primary)' }}>
+                            {displaySop.approvalSheet.revisionRule}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '6px', padding: '12px' }}>
+                        <span style={{ fontSize: '11px', fontWeight: 800, color: 'var(--text-secondary)', textTransform: 'uppercase', display: 'block', marginBottom: '6px' }}>
+                          Catatan Eksekusi Tim Produksi
+                        </span>
+                        <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '13px', color: 'var(--text-primary)', lineHeight: 1.5 }}>
+                          {displaySop.approvalSheet.productionNotes.map((note, idx) => (
+                            <li key={idx}>{note}</li>
+                          ))}
+                        </ul>
                       </div>
                     </div>
 
@@ -3502,7 +4497,7 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
                           overflowY: 'auto',
                         }}
                       >
-                        {sopSevenParts.fullDocumentText}
+                        {displaySop.fullDocumentText}
                       </pre>
                     </details>
                   </div>
@@ -3607,105 +4602,142 @@ Checklist Mandiri Form: ${qcPassedCount}/${qcTotal} poin dicentang (${qcPercenta
             return (
               <div className="sop-saved-list-grid">
                 {videoScripts.map((card) => (
-                  <div
-                    key={card.id}
-                    style={{
-                      border: '1px solid #CBD5E1',
-                      borderRadius: '8px',
-                      padding: '14px',
-                      background: '#FFFFFF',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      justifyContent: 'space-between',
-                      gap: '10px',
-                    }}
-                  >
-                    <div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '6px', flexWrap: 'wrap' }}>
-                        <span
-                          style={{
-                            fontSize: '11px',
-                            fontWeight: 700,
-                            padding: '2px 8px',
-                            borderRadius: '4px',
-                            background: 'var(--primary-50)',
-                            color: 'var(--primary-600)',
-                          }}
-                        >
-                          {card.pillar}
-                        </span>
-                        <span
-                          style={{
-                            fontSize: '11px',
-                            fontWeight: 700,
-                            padding: '2px 8px',
-                            borderRadius: '4px',
-                            background: '#F1F5F9',
-                            color: '#334155',
-                            textTransform: 'uppercase',
-                          }}
-                        >
-                          Status: {card.status}
-                        </span>
+                    <div
+                      key={card.id}
+                      style={{
+                        border: editingCardId === card.id ? '2px solid var(--primary-600)' : '1px solid #CBD5E1',
+                        borderRadius: '8px',
+                        padding: '14px',
+                        background: editingCardId === card.id ? '#F8FAFF' : '#FFFFFF',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        justifyContent: 'space-between',
+                        gap: '10px',
+                      }}
+                    >
+                      <div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '6px', flexWrap: 'wrap' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                            <span
+                              style={{
+                                fontSize: '11px',
+                                fontWeight: 700,
+                                padding: '2px 8px',
+                                borderRadius: '4px',
+                                background: 'var(--primary-50)',
+                                color: 'var(--primary-600)',
+                              }}
+                            >
+                              {card.pillar}
+                            </span>
+                            {editingCardId === card.id && (
+                              <span
+                                style={{
+                                  fontSize: '11px',
+                                  fontWeight: 800,
+                                  padding: '2px 8px',
+                                  borderRadius: '4px',
+                                  background: '#E6F7EE',
+                                  color: '#166534',
+                                }}
+                              >
+                                Sedang di Editor
+                              </span>
+                            )}
+                          </div>
+                          <span
+                            style={{
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              padding: '2px 8px',
+                              borderRadius: '4px',
+                              background: '#F1F5F9',
+                              color: '#334155',
+                              textTransform: 'uppercase',
+                            }}
+                          >
+                            Status: {card.status}
+                          </span>
+                        </div>
+                        <h4 style={{ fontSize: '14px', fontWeight: 800, color: 'var(--navy-900)', margin: '0 0 6px', lineHeight: 1.35 }}>
+                          {card.title}
+                        </h4>
+                        {card.captionSnippet && (
+                          <p style={{ fontSize: '12.5px', color: 'var(--text-secondary)', margin: '0 0 6px', lineHeight: 1.45 }}>
+                            &ldquo;{card.captionSnippet}&rdquo;
+                          </p>
+                        )}
+                        {card.notes && (
+                          <span style={{ fontSize: '11.5px', color: '#475569', display: 'block' }}>
+                            {card.notes}
+                          </span>
+                        )}
                       </div>
-                      <h4 style={{ fontSize: '14px', fontWeight: 800, color: 'var(--navy-900)', margin: '0 0 6px', lineHeight: 1.35 }}>
-                        {card.title}
-                      </h4>
-                      {card.captionSnippet && (
-                        <p style={{ fontSize: '12.5px', color: 'var(--text-secondary)', margin: '0 0 6px', lineHeight: 1.45 }}>
-                          &ldquo;{card.captionSnippet}&rdquo;
-                        </p>
-                      )}
-                      {card.notes && (
-                        <span style={{ fontSize: '11.5px', color: '#475569', display: 'block' }}>
-                          {card.notes}
-                        </span>
-                      )}
-                    </div>
 
-                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', paddingTop: '8px', borderTop: '1px solid var(--border)' }}>
-                      {onOpenCardDetail && (
+                      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', paddingTop: '8px', borderTop: '1px solid var(--border)' }}>
                         <button
                           type="button"
-                          onClick={() => onOpenCardDetail(card)}
+                          onClick={() => handleRecallSavedDraft(card)}
                           style={{
-                            background: 'var(--navy-900)',
+                            background: 'var(--primary-600)',
                             color: '#FFFFFF',
                             border: 'none',
                             borderRadius: '6px',
-                            padding: '8px 12px',
+                            padding: '8px 14px',
                             fontSize: '12px',
                             fontWeight: 700,
                             cursor: 'pointer',
                             minHeight: '44px',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '5px',
                           }}
                         >
-                          Lihat & Edit Naskah
+                          <RotateCcw size={14} aria-hidden="true" />
+                          <span>Panggil ke Editor</span>
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => handleCopySavedCardScript(card)}
-                        style={{
-                          background: copiedSavedCardId === card.id ? '#166534' : '#FFFFFF',
-                          color: copiedSavedCardId === card.id ? '#FFFFFF' : 'var(--navy-900)',
-                          border: '1px solid #CBD5E1',
-                          borderRadius: '6px',
-                          padding: '8px 14px',
-                          fontSize: '12px',
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                          minHeight: '44px',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '5px',
-                        }}
-                      >
-                        {copiedSavedCardId === card.id ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-                        <span>{copiedSavedCardId === card.id ? 'Naskah Tersalin' : 'Salin Naskah'}</span>
-                      </button>
+                        {onOpenCardDetail && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenCardDetail(card)}
+                            style={{
+                              background: 'var(--navy-900)',
+                              color: '#FFFFFF',
+                              border: 'none',
+                              borderRadius: '6px',
+                              padding: '8px 12px',
+                              fontSize: '12px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              minHeight: '44px',
+                            }}
+                          >
+                            Lihat Detail Kartu
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleCopySavedCardScript(card)}
+                          style={{
+                            background: copiedSavedCardId === card.id ? '#166534' : '#FFFFFF',
+                            color: copiedSavedCardId === card.id ? '#FFFFFF' : 'var(--navy-900)',
+                            border: '1px solid #CBD5E1',
+                            borderRadius: '6px',
+                            padding: '8px 14px',
+                            fontSize: '12px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            minHeight: '44px',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '5px',
+                          }}
+                        >
+                          {copiedSavedCardId === card.id ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+                          <span>{copiedSavedCardId === card.id ? 'Naskah Tersalin' : 'Salin Naskah'}</span>
+                        </button>
+                      </div>
                     </div>
-                  </div>
                 ))}
               </div>
             );

@@ -329,9 +329,30 @@ Tim wajib memelihara **Bank Hook** (spreadsheet bersama) dengan kolom: *Hook · 
 ## BAB 4 — TARGET KPI & PENGUKURAN PERFORMA KONTEN
 
 ### 4.1 Hierarki KPI
-- **Primary:** 3-Second Hold (> median akun), Watch Through Rate (> 40% pendek / > 25% panjang), Rewatch Rate, Engagement Rate (> 5% TikTok / > 3% Reels), Follower Growth (> 50 baru).
-- **Secondary:** Reach & Impression (3x rata-rata), Share / Send Rate (> 2% views), Save Rate (> 3% views).
-- **Tertiary:** Profile Visit Rate (> 1%), CTR (> 1.5%), Comment Quality (> 20 organik).
+- **Primary:** 3-Second Hold (> median akun), Watch Through Rate (> 40% pendek / > 25% panjang), Rewatch Rate, Engagement Rate (> 5% TikTok / > 3% Reels), Follower Growth (min. 50 follower baru / konten viral).
+- **Secondary:** Reach & Impression (3x rata-rata normal), Share / Send Rate (> 2% views), Save Rate (> 3% views).
+- **Tertiary:** Profile Visit Rate (> 1%), CTR (> 1.5%), Comment Quality (min. 20 komentar organik).
+
+### 4.2 Templat Pengisian KPI Sebelum Produksi
+Lampirkan bersama skrip saat pengajuan ke Creative Director:
+
+| Komponen | Detail / Target Minimum SOP | Catatan / Dasar Penetapan |
+|----------|-----------------------------|---------------------------|
+| **Judul Konten** | [Judul spesifik] | Sesuai Content Brief |
+| **Tanggal Produksi** | [YYYY-MM-DD] | Jadwal produksi |
+| **Platform Utama** | TikTok / Reels / YouTube Shorts | Format vertikal 9:16 |
+| **Jenis Hook yang Digunakan** | [Salah satu dari BAB 2] | Sesuai formula BAB 2 |
+| **Target Audiens** | [Demografi & psikografi] | Persona spesifik brand |
+| **Tujuan Konten** | Awareness / Engagement / Conversion | Wajib SATU tujuan |
+| **Target Watch Through Rate** | > 40% (pendek) / > 25% (panjang) | Standar minimum BAB 4.1 |
+| **Target Engagement Rate** | > 5% (TikTok) / > 3% (Reels) | Standar minimum BAB 4.1 |
+| **Target Reach** | 3x rata-rata reach normal akun | Berdasarkan baseline akun |
+| **Target Follower Growth** | Min. 50 follower baru / konten viral | Standar minimum BAB 4.1 |
+| **Strategi Distribusi Tambahan** | Sesuai Matriks BAB 5.2 | Promo/Sales = Channel Utama SAJA |
+
+### 4.3 Evaluasi Pasca-Tayang (24 Jam & 7 Hari)
+- **Evaluasi 24 Jam:** Periksa WTR, engagement awal, dan komentar. Jika WTR < 20%, evaluasi kegagalan hook atau kendala teknis.
+- **Evaluasi 7 Hari:** Bandingkan seluruh KPI terhadap target. Konten yang melampaui target 2x lipat didokumentasikan sebagai Konten Referensi.
 
 ### 4.5 Tabel Diagnosis (Metrik -> Masalah -> Tindakan)
 - *3-sec hold rendah* → Hook lemah/frame 1 hambar → Tulis ulang hook, ganti visual frame 1.
@@ -349,10 +370,33 @@ Tim wajib memelihara **Bank Hook** (spreadsheet bersama) dengan kolom: *Hook · 
 ---
 
 ## BAB 5 — STRATEGI DISTRIBUSI KONTEN
-- **Level 1 (Wajib):** Channel Utama (TikTok / Reels / Shorts).
-- **Level 2 (Kondisional):** Clipper (WTR ≥ 40% ATAU ≥ 10.000 views setelah min. 3 jam tayang), Media Promote (Infiapop / Dagelan untuk ER > 5% di 6 jam pertama).
-- **Level 3 (Opsional):** WhatsApp Broadcast, Grup Komunitas.
-- **SEO Sosmed:** Triple mention (lisan + teks layar + awal caption). 3-5 hashtag relevan.
+
+### 5.1 Tiga Level Distribusi
+- **Level 1 (Wajib):** Channel Utama (TikTok / Reels / YouTube Shorts).
+- **Level 2 (Kondisional):** Clipper (syarat BAB 5.3) & Media Promote Infiapop / Dagelan (syarat BAB 5.4).
+- **Level 3 (Opsional):** WhatsApp Story / Broadcast, Grup Komunitas (Telegram / Discord / niche relevan).
+
+### 5.2 Matriks Jenis Konten vs Strategi Distribusi
+| Jenis Konten | Channel Utama | Clipper | Infiapop | Dagelan | Catatan |
+|--------------|---------------|---------|----------|---------|---------|
+| **Konten Hiburan / Viral** | Wajib | Ya | Ya | Ya | Distribusi maksimal |
+| **Edukasi / Tutorial** | Wajib | Kondisional | Ya | Tidak | Infiapop cocok untuk edukasi; Dagelan kurang relevan |
+| **Promosi / Sales** | Wajib | Tidak | Tidak | Tidak | Channel Utama SAJA (dilarang ke Clipper/Infiapop/Dagelan) |
+| **Thought Leadership** | Wajib | Tidak | Ya | Tidak | Cocok untuk Infiapop jika wawasan kuat |
+| **Transformasi / Before-After** | Wajib | Ya | Kondisional | Kondisional | Evaluasi 3 jam pertama sebelum kirim ke clipper |
+| **Konten Komunitas / Niche** | Wajib | Tidak | Tidak | Tidak | Cukup Channel Utama + grup komunitas relevan |
+
+### 5.3 SOP Distribusi ke Clipper
+- Minimal 3 jam setelah tayang di channel utama.
+- Syarat: WTR >= 40% ATAU >= 10.000 views organik.
+- Kirim format asli (tidak diedit ulang kecuali diminta) dengan watermark/branding terlihat.
+
+### 5.4 SOP Distribusi ke Media Promote (Infiapop / Dagelan)
+- Syarat: Engagement Rate > 5% di 6 jam pertama.
+- Diajukan oleh Social Media Manager / Creative Director (bukan penulis langsung) setelah cek legalitas musik/merek dan approval CD.
+
+### 5.5 SEO Sosmed & Golden Hour
+- **SEO Sosmed:** Triple mention (lisan + teks layar + awal caption) dengan 3-5 hashtag relevan.
 - **Golden Hour:** 30-60 menit awal aktif balas komentar autentik.
 
 ---
