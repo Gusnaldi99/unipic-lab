@@ -1,7 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 const GEMINI_INTERACTIONS_URL = 'https://generativelanguage.googleapis.com/v1beta/interactions';
-const CANDIDATE_MODELS = ['gemini-3.5-flash', 'gemini-3.5-flash-lite'] as const;
+const CANDIDATE_MODELS = [
+  'gemini-3.8-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3.7-flash',
+  'gemini-3.5-flash',
+  'gemini-3.1-flash-lite',
+] as const;
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 interface InteractionContentPart {
   type?: string;
@@ -242,73 +250,129 @@ export async function POST(req: NextRequest) {
   }
 
   let lastError = 'Gagal memanggil layanan Gemini API.';
+  let lastStatus = 502;
+  let sawRateLimit = false;
+  let sawHighDemand = false;
 
-  for (const model of CANDIDATE_MODELS) {
-    try {
-      const payload: Record<string, unknown> = {
-        model,
-        input: prompt,
-        store: false,
+  const callModel = async (model: string, useSchema: boolean) => {
+    const payload: Record<string, unknown> = {
+      model,
+      input: prompt,
+      store: false,
+    };
+    if (useSchema) {
+      payload.response_format = {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: SOP_SEVEN_PARTS_SCHEMA,
       };
-      if (wantStructured) {
-        payload.response_format = {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: SOP_SEVEN_PARTS_SCHEMA,
-        };
-      }
+    }
 
-      const res = await fetch(GEMINI_INTERACTIONS_URL, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': resolvedKey,
-          'Api-Revision': '2026-05-20',
-        },
-        body: JSON.stringify(payload),
-      });
+    const res = await fetch(GEMINI_INTERACTIONS_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': resolvedKey,
+        'Api-Revision': '2026-05-20',
+      },
+      body: JSON.stringify(payload),
+    });
 
-      const data = (await res.json().catch(() => ({}))) as InteractionResponse;
+    const data = (await res.json().catch(() => ({}))) as InteractionResponse;
+    return { res, data };
+  };
 
-      if (!res.ok) {
-        const msg = data?.error?.message || `HTTP ${res.status}`;
-        lastError = msg;
-        if (res.status === 404 || /model|not found|unsupported/i.test(msg)) {
+  // Coba urutan model dari yang terbaru/ringan; otomatis pindah saat 503 (high demand), 429, atau 404.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const modelsThisPass = attempt === 0 ? CANDIDATE_MODELS : (['gemini-3.5-flash-lite', 'gemini-3.8-flash'] as const);
+
+    if (attempt > 0) {
+      await sleep(1200);
+    }
+
+    for (const model of modelsThisPass) {
+      try {
+        let { res, data } = await callModel(model, wantStructured);
+
+        // Jika model menolak schema JSON (400), coba sekali lagi tanpa response_format lalu parse JSON-nya.
+        if (!res.ok && res.status === 400 && wantStructured) {
+          const msg = data?.error?.message || '';
+          if (/schema|response_format|mime_type|json/i.test(msg)) {
+            ({ res, data } = await callModel(model, false));
+          }
+        }
+
+        if (!res.ok) {
+          const msg = data?.error?.message || `HTTP ${res.status}`;
+          lastError = msg;
+          lastStatus = res.status;
+
+          if (res.status === 401 || res.status === 403 || /api key/i.test(msg)) {
+            return NextResponse.json(
+              { error: 'API key Gemini ditolak atau tidak aktif. Periksa kembali key dari Google AI Studio.' },
+              { status: res.status }
+            );
+          }
+
+          const isRetryable =
+            res.status === 404 ||
+            res.status === 429 ||
+            res.status >= 500 ||
+            /high demand|overloaded|unavailable|resource_exhausted|quota|model|not found|unsupported/i.test(msg);
+
+          if (res.status === 429 || /quota|resource_exhausted/i.test(msg)) {
+            sawRateLimit = true;
+          }
+          if (res.status === 503 || /high demand|overloaded|unavailable/i.test(msg)) {
+            sawHighDemand = true;
+          }
+
+          if (isRetryable) {
+            continue;
+          }
+
+          return NextResponse.json({ error: `Gemini API gagal: ${msg}` }, { status: res.status });
+        }
+
+        const rawText = extractInteractionText(data);
+        if (!rawText) {
+          lastError = 'Respons Gemini kosong.';
           continue;
         }
-        if (res.status === 401 || res.status === 403 || /api key/i.test(msg)) {
-          return NextResponse.json(
-            { error: 'API key Gemini ditolak atau tidak aktif. Periksa kembali key dari Google AI Studio.' },
-            { status: res.status }
-          );
-        }
-        if (res.status === 429) {
-          return NextResponse.json(
-            { error: 'Batas kuota menit/harian Free Tier Gemini sedang penuh. Tunggu sebentar atau gunakan Generate Naskah Lokal SOP.' },
-            { status: 429 }
-          );
-        }
-        return NextResponse.json({ error: `Gemini API gagal: ${msg}` }, { status: res.status });
+
+        const structured = wantStructured ? tryParseJson(rawText) : null;
+        const cleanedText = sanitizeText(rawText);
+
+        return NextResponse.json({
+          output: cleanedText,
+          structured,
+          model,
+        });
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : 'Koneksi ke server Gemini terputus.';
       }
-
-      const rawText = extractInteractionText(data);
-      if (!rawText) {
-        lastError = 'Respons Gemini kosong.';
-        continue;
-      }
-
-      const structured = wantStructured ? tryParseJson(rawText) : null;
-      const cleanedText = sanitizeText(rawText);
-
-      return NextResponse.json({
-        output: cleanedText,
-        structured,
-        model,
-      });
-    } catch (err) {
-      lastError = err instanceof Error ? err.message : 'Koneksi ke server Gemini terputus.';
     }
   }
 
-  return NextResponse.json({ error: lastError }, { status: 502 });
+  if (sawHighDemand) {
+    return NextResponse.json(
+      {
+        error:
+          'Seluruh server model Gemini Flash/Lite sedang padat sementara setelah percobaan fallback otomatis. Tunggu 10-20 detik lalu coba lagi, atau klik Generate Naskah Lokal SOP.',
+      },
+      { status: 503 }
+    );
+  }
+
+  if (sawRateLimit) {
+    return NextResponse.json(
+      {
+        error:
+          'Batas kuota menit/harian Free Tier untuk seluruh model Gemini Flash/Lite sedang penuh. Tunggu 1 menit lalu coba lagi, atau klik Generate Naskah Lokal SOP.',
+      },
+      { status: 429 }
+    );
+  }
+
+  return NextResponse.json({ error: `Gemini API gagal: ${lastError}` }, { status: lastStatus });
 }
