@@ -23,7 +23,7 @@ const navItems = [
   { id: 'kanban', label: 'Pipeline Produksi', icon: Columns3 },
   { id: 'scripts', label: 'Skrip Builder', icon: FileEdit },
   { id: 'captions', label: 'Caption Builder', icon: PenTool, isSoon: true },
-  { id: 'reports', label: 'Report Klien', icon: BarChart3, isSoon: true },
+  { id: 'reports', label: 'Report Klien', icon: BarChart3 },
 ];
 
 export const Sidebar: React.FC<SidebarProps> = ({

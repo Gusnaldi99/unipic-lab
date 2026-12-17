@@ -17,6 +17,7 @@ import { ClientProgressOverview } from '@/components/ClientProgressOverview';
 import { ClientModal } from '@/components/ClientModal';
 import { MobileBottomNav } from '@/components/MobileBottomNav';
 import { ScriptBuilder } from '@/components/ScriptBuilder';
+import { ClientReportBuilder } from '@/components/ClientReportBuilder';
 import {
   initialBrands,
   initialContentCards,
@@ -359,7 +360,7 @@ export default function DashboardPage() {
       case 'captions':
         return 'Caption Builder (Coming Soon)';
       case 'reports':
-        return 'Report Performa Klien (Coming Soon)';
+        return `Report Klien · ${currentBrand.name}`;
       default:
         return 'Dashboard Overview · Unipic Lab';
     }
@@ -594,9 +595,21 @@ export default function DashboardPage() {
               )}
 
               {/* ========================================================
-                  TAB 4: COMING SOON MODULES
+                  TAB 4: REPORT KLIEN (11 BAGIAN STANDAR AGENSI + PDF)
                   ======================================================== */}
-              {(activeMenu === 'captions' || activeMenu === 'reports') && (
+              {activeMenu === 'reports' && (
+                <ClientReportBuilder
+                  currentBrand={currentBrand}
+                  brands={brands.filter((b) => b.id !== 'brand-kosong')}
+                  brandCards={brandCards}
+                  onSelectBrand={(brandId) => setSelectedBrandId(brandId)}
+                />
+              )}
+
+              {/* ========================================================
+                  TAB 5: COMING SOON MODULES
+                  ======================================================== */}
+              {activeMenu === 'captions' && (
                 <div
                   style={{
                     background: '#FFFFFF',
@@ -625,10 +638,10 @@ export default function DashboardPage() {
                     <CheckCircle2 size={24} />
                   </div>
                   <h3 style={{ fontSize: '18px', fontWeight: 700, color: 'var(--navy-900)' }}>
-                    Modul {activeMenu === 'captions' ? 'Caption Builder' : 'Report Klien'} (Coming Soon)
+                    Modul Caption Builder (Coming Soon)
                   </h3>
                   <p style={{ fontSize: '14px', color: 'var(--text-secondary)', maxWidth: '440px', lineHeight: 1.5 }}>
-                    Fitur ini sedang dalam antrean rilis untuk automasi penyusunan caption berbasis pilar dan analitik laporan performa klien.
+                    Fitur ini sedang dalam antrean rilis untuk automasi penyusunan caption berbasis pilar.
                   </p>
                   <button
                     type="button"

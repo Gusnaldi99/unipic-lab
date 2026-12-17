@@ -128,3 +128,21 @@ VALUES
   ('jf-03', 'jetfit-karawaci', 'Jadwal Kelas Zumba, Body Combat & Yoga Pekan Ini', 'Week 1', 'Foto + Grafis', 'IG Feed & Story', 'Schedule & Community', 'Jadwal Studio Class Pekan Ini sudah rilis!\n\nSenin: Zumba\nRabu: Body Combat\nJumat: Yoga', 'Yuk booking kelas favoritmu via link bio sebelum kuota penuh...', 'Format carousel 4 slide clean.', 'production', '2026-11-07', 'Sarah Kim', 'Graphic Designer', '#EC4899', 'https://www.instagram.com/p/fithub_schedule_ref', 'https://www.canva.com/design/schedule_template_jf03', 'https://drive.google.com/drive/folders/final_carousel_png_jf03')
 ON CONFLICT (id) DO NOTHING;
 
+
+
+-- 7. TABEL CLIENT_REPORTS (ARSIP LAPORAN BULANAN KLIEN + AUTO-MOM LINTAS TIM)
+CREATE TABLE IF NOT EXISTS public.client_reports (
+  id TEXT PRIMARY KEY,
+  brand_id TEXT NOT NULL,
+  period_label TEXT NOT NULL,
+  status TEXT DEFAULT 'draft',
+  payload JSONB NOT NULL,
+  updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
+ALTER TABLE public.client_reports ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Public access for client_reports" ON public.client_reports;
+CREATE POLICY "Public access for client_reports" ON public.client_reports
+  FOR ALL USING (true) WITH CHECK (true);

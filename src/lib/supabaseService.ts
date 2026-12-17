@@ -1,5 +1,6 @@
 import { supabase, isSupabaseConfigured } from './supabaseClient';
 import { BrandProfile, ContentCardItem, ContentFormat, ContentStatus, TeamMember } from '@/types/dashboard';
+import { ClientMonthlyReport } from '@/data/clientReportData';
 
 // ============================================================================
 // BRANDS REPOSITORY
@@ -264,6 +265,63 @@ export const syncProfileToSupabase = async (user: any): Promise<void> => {
     );
   } catch {
     // Abaikan jika tabel profiles belum dibuat di Supabase SQL editor
+  }
+};
+
+// ============================================================================
+// CLIENT MONTHLY REPORTS REPOSITORY (AUTO-FALLBACK KE LOCALSTORAGE)
+// ============================================================================
+
+export const fetchClientReportsFromSupabase = async (): Promise<ClientMonthlyReport[] | null> => {
+  if (!isSupabaseConfigured() || !supabase) return null;
+
+  try {
+    const { data, error } = await supabase
+      .from('client_reports')
+      .select('payload, updated_at')
+      .order('updated_at', { ascending: false });
+
+    if (error || !data) {
+      return null;
+    }
+
+    return data
+      .map((row: any) => row?.payload as ClientMonthlyReport)
+      .filter((r): r is ClientMonthlyReport => Boolean(r && r.id && r.brandId));
+  } catch {
+    return null;
+  }
+};
+
+export const upsertClientReportToSupabase = async (
+  report: ClientMonthlyReport
+): Promise<boolean> => {
+  if (!isSupabaseConfigured() || !supabase) return false;
+
+  try {
+    const row = {
+      id: report.id,
+      brand_id: report.brandId,
+      period_label: report.periodLabel,
+      status: report.workflowStatus || 'draft',
+      payload: report,
+      updated_at: report.updatedAt || new Date().toISOString(),
+    };
+    const { error } = await supabase.from('client_reports').upsert(row);
+    return !error;
+  } catch {
+    return false;
+  }
+};
+
+export const deleteClientReportFromSupabase = async (reportId: string): Promise<boolean> => {
+  if (!isSupabaseConfigured() || !supabase) return false;
+
+  try {
+    const { error } = await supabase.from('client_reports').delete().eq('id', reportId);
+    return !error;
+  } catch {
+    return false;
   }
 };
 
