@@ -3230,8 +3230,8 @@
 }
 
 .report-mom-badge.is-down {
-  background: #FEE2E2;
-  color: #991B1B;
+  background: #FEF3C7;
+  color: #92400E;
 }
 
 .report-mom-badge.is-flat {
@@ -3318,8 +3318,8 @@
 }
 
 .report-tier-pill.is-bottom {
-  background: #FEE2E2;
-  color: #991B1B;
+  background: #FEF3C7;
+  color: #92400E;
 }
 
 .report-organic-bar {
@@ -3390,7 +3390,7 @@
 }
 
 .report-eval-card.is-bad {
-  border-top: 3px solid #B91C1C;
+  border-top: 3px solid #D97706;
 }
 
 .report-eval-sub {
@@ -3422,8 +3422,8 @@
 }
 
 .report-bucket-tag.is-stop {
-  background: #FEE2E2;
-  color: #991B1B;
+  background: #E2E8F0;
+  color: #334155;
 }
 
 .report-note-line {

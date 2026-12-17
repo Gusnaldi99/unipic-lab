@@ -67,6 +67,11 @@ const WORKFLOW_STATUS_LABELS: Record<ReportWorkflowStatus, string> = {
   sent: 'Terkirim',
 };
 
+function formatKpiStatusLabel(status: KpiStatus): string {
+  if (status === 'Perlu Perbaikan') return 'Dalam Optimasi';
+  return status;
+}
+
 function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
@@ -581,15 +586,24 @@ export const ClientReportBuilder: React.FC<ClientReportBuilderProps> = ({
         .map((c) => `- ${c.dueDate || '-'} | ${c.platform} | ${c.title} | Format: ${c.format} | Pilar: ${c.pillar} | Status: ${c.status}`)
         .join('\n');
 
-      const prompt = `Kamu adalah Senior Social Media Strategist & Data Analyst Agensi Digital.
-Tugasmu membaca SELURUH lampiran gratis yang diunggah user (screenshot Instagram Insights, TikTok Studio Analytics, screenshot profil kompetitor, PDF, atau ekspor CSV) beserta konteks di bawah, lalu menyusun LAPORAN PERFORMA BULANAN KLIEN LENGKAP 11 BAGIAN dalam Bahasa Indonesia profesional.
+      const prompt = `Kamu adalah Senior Social Media Strategist & Data Analyst dari agensi kreatif Unipic Lab.
+Tugasmu membaca SELURUH lampiran gratis yang diunggah user (screenshot Instagram Insights, TikTok Studio Analytics, screenshot profil kompetitor, PDF, atau ekspor CSV) beserta konteks di bawah, lalu menyusun LAPORAN PERFORMA BULANAN KLIEN LENGKAP 11 BAGIAN dalam Bahasa Indonesia profesional yang tetap 100% jujur pada data sekaligus menjaga kredibilitas, kendali strategis, dan reputasi positif Unipic Lab di mata klien.
 
-ATURAN KETAT INTEGRITAS DATA:
-1. Ekstrak angka AKTUAL dari screenshot/CSV/PDF yang dilampirkan secara presisi (jangan mengubah angka atau mengarang data palsu).
+ATURAN KETAT INTEGRITAS DATA (WAJIB DIPATUHI):
+1. Ekstrak angka AKTUAL dari screenshot/CSV/PDF yang dilampirkan secara presisi. DILARANG mengubah angka, menyembunyikan angka turun, atau mengarang data palsu.
 2. Jika data bulan lalu (Prev) sudah tersedia pada "DATA AUTO-MOM BULAN LALU" di bawah dan tidak ada di screenshot, PERTAHANKAN angka bulan lalu tersebut.
 3. Jika sebuah metrik/kompetitor sama sekali tidak tersedia di lampiran maupun catatan, isi nilai numerik dengan 0 dan tuliskan "[Perlu cek manual]" pada catatan teksnya, jangan berhalusinasi.
 4. DILARANG menggunakan karakter em dash. Gunakan titik dua, koma, titik, atau tanda kurung.
-5. Gunakan kerangka analitis tajam: Observation, Evidence, Interpretation, Action (O-E-I-A), serta pisahkan evaluasi ke Good / Need to Improve / Need to Change-Stop.
+5. Gunakan kerangka analitis tajam: Observation, Evidence, Interpretation, Action (O-E-I-A), serta pisahkan evaluasi ke Scale Up (Good) / Area Optimasi (Need to Improve) / Penyesuaian Format (Pivot atau Stop).
+
+ATURAN EXECUTIVE FRAMING & REPUTASI AGENSI (UNIPIC LAB):
+1. Lead with Wins & Quality Signal: Pada executiveIntro, executiveHighlights, dan whatWentWell, SELALU angkat pencapaian positif atau indikator kualitas terlebih dahulu (misal: penambahan Net Followers, Engagement Rate yang sehat, jangkauan Non-Follower/audiens baru, efisiensi 100% organik Rp 0 biaya iklan, kualitas interaksi/DM/klik bio, konsistensi produksi konten, atau konten pemenang).
+2. Reframing Penurunan Secara Objektif (Zero Self-Blame): Jika ada metrik turun (MoM negatif) atau target belum tercapai, tampilkan angkanya secara jujur namun jelaskan dari sudut pandang siklus data & konteks pasar yang logis (normalisasi pasca-lonjakan/viral, kalibrasi algoritma platform, faktor musiman/seasonality, fase A/B testing format baru untuk memetakan preferensi audiens, atau pergeseran dari volume tayangan pasif menuju audiens yang lebih relevan).
+3. Diksi Konsultatif-Strategis: DILARANG memakai kata yang merendahkan performa tim atau menimbulkan kesan agensi gagal seperti "gagal", "buruk", "jelek", "anjlok", "tidak efektif", "kurang maksimal", atau "kesalahan tim". Ganti dengan diksi analitis profesional seperti "fase kalibrasi", "penyesuaian baseline", "temuan eksperimen", "peluang optimasi", "area akselerasi", atau "penyesuaian arah konten".
+4. Ownership & Kendali Penuh: Setiap poin pada needToImprove, needToChangeOrStop, dan konten tier BOTTOM (Learning Case) WAJIB langsung diikuti diagnosis tajam dan langkah eksekusi konkret bulan depan agar klien melihat Unipic Lab memahami akar data dan memegang kendali penuh atas pertumbuhan akun.
+5. Label Konten Learning Case: Untuk item tier BOTTOM di bestAndLeastContent, gunakan label bernada konstruktif seperti "LEARNING 1 (Area Optimasi)" dan mulai analisis dengan "Next iteration:" bukan nada menyalahkan.
+6. Framing Kompetitor: Posisikan keunggulan kompetitor sebagai referensi adaptif, lalu soroti celah/kelemahan kompetitor yang siap dimanfaatkan Unipic Lab sebagai keunggulan diferensiasi klien bulan depan.
+7. Nada Profesional Tanpa Klise AI: Tulis lugas, spesifik berbasis angka lampiran, tanpa buzzword kosong seperti "revolusioner", "game-changer", atau "luar biasa".
 
 IDENTITAS KLIEN & PERIODE:
 - Nama Brand: ${report.brandName}
@@ -622,7 +636,7 @@ Hasilkan JSON lengkap sesuai schema untuk mengisi seluruh 11 bagian laporan:
 3. executiveIntro, coreMatrix (angka murni), executiveHighlights (3-4 poin), oeiaObservation/Evidence/Interpretation/Action,
 4. whatWentWell (3-4 poin),
 5. needToImprove (2-3 poin) & needToChangeOrStop (2 poin),
-6. instagramMetrics (5-6 baris MoM), instagramInsight, tiktokMetrics (5-6 baris MoM), tiktokInsight, detailedContents (maks 12 baris konten terbaik/terbaru dari lampiran), bestAndLeastContent (minimal 2-3 TOP dan 2 BOTTOM dengan Why It Worked / What to Change), audienceDemographics (5 baris: Gender, Usia, Lokasi, Jam Aktif, Follower vs Non-Follower), audienceResponsesSummary,
+6. instagramMetrics (5-6 baris MoM), instagramInsight, tiktokMetrics (5-6 baris MoM), tiktokInsight, detailedContents (maks 12 baris konten terbaik/terbaru dari lampiran), bestAndLeastContent (minimal 2-3 TOP dan 2 BOTTOM berlabel LEARNING dengan Why It Worked / Next Iteration), audienceDemographics (5 baris: Gender, Usia, Lokasi, Jam Aktif, Follower vs Non-Follower), audienceResponsesSummary,
 7-9. competitorOverviewIntro, competitors (minimal 2 kompetitor; gunakan yang ada di lampiran/catatan atau benchmark industri yang jujur bertanda [Perlu verifikasi]), competitorWentGood (2-3 poin), competitorWentBad (2-3 poin),
 10. recommendations (3 baris What/Why/How/SuccessKpi), nextMonthActionPlan (4 baris: Minggu 1 sampai Minggu 4), closingSummary (Good, Need to Improve, Need to Change/Stop),
 11. pillarBreakdown (3-4 pilar), appendixMethodology, appendixExtraNotes.`;
@@ -800,7 +814,7 @@ Hasilkan JSON lengkap sesuai schema untuk mengisi seluruh 11 bagian laporan:
             ? ai.bestAndLeastContent.map((b: any, idx: number) => ({
                 id: `ai-bl-${stamp}-${idx}`,
                 tier: b?.tier === 'BOTTOM' ? 'BOTTOM' : 'TOP',
-                label: String(b?.label || (b?.tier === 'BOTTOM' ? 'BOTTOM' : 'TOP')),
+                label: String(b?.label || (b?.tier === 'BOTTOM' ? 'LEARNING (Area Optimasi)' : 'TOP (Best Performing)')),
                 title: String(b?.title || '-'),
                 platformMetrics: String(b?.platformMetrics || '-'),
                 analysis: String(b?.analysis || ''),
@@ -912,7 +926,7 @@ Platform: ${report.platformsLabel} | Pembanding: ${report.prevPeriodLabel}
 ${report.objectives.map((o, i) => `${i + 1}. **${o.title}** (${o.platformFocus}): ${o.description}`).join('\n')}
 
 ## 2. KPI
-${report.kpis.map((k) => `- **${k.kpi}** | Target: ${k.target} | Realisasi: ${k.actual} [${k.status}]`).join('\n')}
+${report.kpis.map((k) => `- **${k.kpi}** | Target: ${k.target} | Realisasi: ${k.actual} [${formatKpiStatusLabel(k.status)}]`).join('\n')}
 
 ## 3. Executive Summary This Month
 ${report.executiveIntro}
@@ -929,10 +943,10 @@ ${report.executiveIntro}
 ## 4. What Went Well
 ${report.whatWentWell.map((x) => `- ${x}`).join('\n')}
 
-## 5. What Went Bad
-### Need to Improve
+## 5. Key Learnings & Optimization
+### Area Optimasi (Need to Improve)
 ${report.needToImprove.map((x) => `- ${x}`).join('\n')}
-### Need to Change / Stop
+### Penyesuaian Format (Pivot / Stop)
 ${report.needToChangeOrStop.map((x) => `- ${x}`).join('\n')}
 
 ## 7-9. Competitor Analysis
@@ -970,7 +984,7 @@ ${report.recommendations.map((r, i) => `${i + 1}. **${r.what}** | Why: ${r.why} 
 
   const editorTabs: { id: EditorTabId; label: string }[] = [
     { id: 'overview', label: '1-3. Objective, KPI & Matrix' },
-    { id: 'wellbad', label: '4-5. Well & Bad' },
+    { id: 'wellbad', label: '4-5. Highlights & Optimasi' },
     { id: 'detailed', label: '6. Detailed, Ekspor Gratis & Audience' },
     { id: 'competitor', label: '7-9. Competitor' },
     { id: 'next', label: '10-11. Next Plan & Appendix' },
@@ -1592,7 +1606,7 @@ ${report.recommendations.map((r, i) => `${i + 1}. **${r.what}** | Why: ${r.why} 
                           >
                             <option value="Melampaui">Melampaui</option>
                             <option value="Tercapai">Tercapai</option>
-                            <option value="Perlu Perbaikan">Perlu Perbaikan</option>
+                            <option value="Perlu Perbaikan">Dalam Optimasi</option>
                           </select>
                         </label>
                       </div>
@@ -1885,10 +1899,10 @@ ${report.recommendations.map((r, i) => `${i + 1}. **${r.what}** | Why: ${r.why} 
               </div>
 
               <div className="report-editor-block">
-                <h4>5. What Went Bad (Evaluasi Kritis)</h4>
+                <h4>5. Key Learnings & Optimization (Area Optimasi & Penyesuaian)</h4>
                 <div className="report-grid-2">
                   <label className="report-field">
-                    <span>Need to Improve (Perlu Diperbaiki / Dioptimasi, 1 baris = 1 poin)</span>
+                    <span>Area Optimasi / Need to Improve (1 baris = 1 poin)</span>
                     <textarea
                       rows={5}
                       value={report.needToImprove.join('\n')}
@@ -1901,7 +1915,7 @@ ${report.recommendations.map((r, i) => `${i + 1}. **${r.what}** | Why: ${r.why} 
                     />
                   </label>
                   <label className="report-field">
-                    <span>Need to Change / Stop (Harus Diganti / Dihentikan, 1 baris = 1 poin)</span>
+                    <span>Penyesuaian Format / Pivot-Stop (1 baris = 1 poin)</span>
                     <textarea
                       rows={5}
                       value={report.needToChangeOrStop.join('\n')}
@@ -1951,7 +1965,7 @@ ${report.recommendations.map((r, i) => `${i + 1}. **${r.what}** | Why: ${r.why} 
 
               <div className="report-editor-block">
                 <div className="report-block-head">
-                  <h4>6B. Best & Least Performing Content</h4>
+                  <h4>6B. Top Performers & Learning Cases</h4>
                   <div style={{ display: 'flex', gap: '8px' }}>
                     <button
                       type="button"
@@ -1964,7 +1978,7 @@ ${report.recommendations.map((r, i) => `${i + 1}. **${r.what}** | Why: ${r.why} 
                             {
                               id: `bl-${Date.now()}`,
                               tier: 'TOP',
-                              label: 'TOP (Best)',
+                              label: 'TOP (Best Performing)',
                               title: 'Judul konten terbaik',
                               platformMetrics: 'IG/TT: Views, Interaksi',
                               analysis: 'Why it worked: ...',
@@ -1986,16 +2000,16 @@ ${report.recommendations.map((r, i) => `${i + 1}. **${r.what}** | Why: ${r.why} 
                             {
                               id: `bl-${Date.now()}`,
                               tier: 'BOTTOM',
-                              label: 'BOTTOM (Least)',
-                              title: 'Judul konten terlemah',
+                              label: 'LEARNING (Area Optimasi)',
+                              title: 'Judul konten studi optimasi',
                               platformMetrics: 'IG/TT: Views, Interaksi',
-                              analysis: 'What to change: ...',
+                              analysis: 'Next iteration: ...',
                             },
                           ],
                         }))
                       }
                     >
-                      <Plus size={14} aria-hidden="true" /> Tambah BOTTOM
+                      <Plus size={14} aria-hidden="true" /> Tambah Learning Case
                     </button>
                   </div>
                 </div>
@@ -2014,7 +2028,7 @@ ${report.recommendations.map((r, i) => `${i + 1}. **${r.what}** | Why: ${r.why} 
                             }
                           >
                             <option value="TOP">TOP (Best Performing)</option>
-                            <option value="BOTTOM">BOTTOM (Least Performing)</option>
+                            <option value="BOTTOM">LEARNING (Area Optimasi)</option>
                           </select>
                         </label>
                         <label className="report-field">
@@ -2607,7 +2621,7 @@ ${report.recommendations.map((r, i) => `${i + 1}. **${r.what}** | Why: ${r.why} 
       <article className="client-report-doc" aria-label="Dokumen Laporan Performa Klien">
         {/* Executive Cover Header */}
         <header className="report-doc-cover">
-          <div className="report-doc-kicker">Monthly Social Media Performance Report · Unipic Lab</div>
+          <div className="report-doc-kicker">Monthly Social Media Performance Report · Prepared by Unipic Lab</div>
           <h1 className="report-doc-title">
             {report.brandHandle} : Laporan Performa Media Sosial {report.periodLabel}
           </h1>
@@ -2666,7 +2680,7 @@ ${report.recommendations.map((r, i) => `${i + 1}. **${r.what}** | Why: ${r.why} 
                               : 'is-warn'
                         }`}
                       >
-                        {item.status}
+                        {formatKpiStatusLabel(item.status)}
                       </span>
                     </td>
                   </tr>
@@ -2834,14 +2848,14 @@ ${report.recommendations.map((r, i) => `${i + 1}. **${r.what}** | Why: ${r.why} 
           </div>
         </section>
 
-        {/* SECTION 4 & 5: WHAT WENT WELL & WHAT WENT BAD */}
+        {/* SECTION 4 & 5: WHAT WENT WELL & KEY LEARNINGS / OPTIMIZATION */}
         <section className="report-doc-section">
           <div className="report-two-col-cards">
             <div className="report-eval-card is-good">
               <h2 className="report-doc-h2" style={{ marginTop: 0, borderBottom: 'none', paddingBottom: 0 }}>
                 4. What Went Well
               </h2>
-              <p className="report-eval-sub">Hal yang bekerja sangat baik dan wajib dipertahankan bulan depan.</p>
+              <p className="report-eval-sub">Formula konten dan sinyal pertumbuhan positif yang siap diskalakan bulan depan.</p>
               <ul className="report-bullet-list">
                 {report.whatWentWell.map((item, i) => (
                   <li key={i}>{item}</li>
@@ -2851,12 +2865,12 @@ ${report.recommendations.map((r, i) => `${i + 1}. **${r.what}** | Why: ${r.why} 
 
             <div className="report-eval-card is-bad">
               <h2 className="report-doc-h2" style={{ marginTop: 0, borderBottom: 'none', paddingBottom: 0 }}>
-                5. What Went Bad
+                5. Key Learnings & Optimization
               </h2>
-              <p className="report-eval-sub">Area yang perlu diperbaiki dan pola yang harus diganti atau dihentikan.</p>
+              <p className="report-eval-sub">Temuan eksperimen bulan ini sebagai dasar kalibrasi dan akselerasi periode berikutnya.</p>
 
               <div className="report-sub-bucket">
-                <span className="report-bucket-tag is-improve">Need to Improve</span>
+                <span className="report-bucket-tag is-improve">Area Optimasi (Need to Improve)</span>
                 <ul className="report-bullet-list">
                   {report.needToImprove.map((item, i) => (
                     <li key={i}>{item}</li>
@@ -2865,7 +2879,7 @@ ${report.recommendations.map((r, i) => `${i + 1}. **${r.what}** | Why: ${r.why} 
               </div>
 
               <div className="report-sub-bucket">
-                <span className="report-bucket-tag is-stop">Need to Change / Stop</span>
+                <span className="report-bucket-tag is-stop">Penyesuaian Format (Pivot / Stop)</span>
                 <ul className="report-bullet-list">
                   {report.needToChangeOrStop.map((item, i) => (
                     <li key={i}>{item}</li>
@@ -2878,7 +2892,7 @@ ${report.recommendations.map((r, i) => `${i + 1}. **${r.what}** | Why: ${r.why} 
 
         {/* SECTION 6: DETAILED REPORT */}
         <section className="report-doc-section">
-          <h2 className="report-doc-h2">6. Detailed Report (Platform, Daftar Konten, Best/Least & Audiens)</h2>
+          <h2 className="report-doc-h2">6. Detailed Report (Platform, Daftar Konten, Top/Learning & Audiens)</h2>
 
           {/* 6A. Platform Breakdown IG & TikTok */}
           <div className="report-two-col-cards" style={{ marginBottom: '16px' }}>
@@ -2980,8 +2994,8 @@ ${report.recommendations.map((r, i) => `${i + 1}. **${r.what}** | Why: ${r.why} 
             </div>
           ))}
 
-          {/* 6C. Best & Least Performing Content */}
-          <h3 className="report-doc-h3">6C. Best & Least Performing Content</h3>
+          {/* 6C. Top Performers & Learning Cases */}
+          <h3 className="report-doc-h3">6C. Top Performers & Learning Cases</h3>
           <div className="report-table-wrap">
             <table className="report-table">
               <thead>
@@ -2989,7 +3003,7 @@ ${report.recommendations.map((r, i) => `${i + 1}. **${r.what}** | Why: ${r.why} 
                   <th style={{ width: '18%' }}>Kategori</th>
                   <th style={{ width: '26%' }}>Judul / Topik Konten</th>
                   <th style={{ width: '20%' }}>Platform & Metrik</th>
-                  <th style={{ width: '36%' }}>Analisis (Why It Worked / What to Change)</th>
+                  <th style={{ width: '36%' }}>Insight & Arah Optimasi (Why It Worked / Next Iteration)</th>
                 </tr>
               </thead>
               <tbody>
@@ -3142,11 +3156,11 @@ ${report.recommendations.map((r, i) => `${i + 1}. **${r.what}** | Why: ${r.why} 
             </table>
           </div>
 
-          {/* Summary Penutup (Good / Need to Improve / Need to Change-Stop) */}
+          {/* Summary Penutup (Scale Up / Optimize / Pivot) */}
           <div className="report-summary-banner">
             <div className="report-summary-title">
               <FileText size={16} aria-hidden="true" />
-              <span>Decision Summary (Good, Need to Improve, Need to Change / Stop)</span>
+              <span>Strategic Decision Summary (Scale Up, Optimize, Pivot)</span>
             </div>
             <p>{report.closingSummary}</p>
           </div>
@@ -3190,7 +3204,7 @@ ${report.recommendations.map((r, i) => `${i + 1}. **${r.what}** | Why: ${r.why} 
 
         <footer className="report-doc-footer">
           <span>{report.brandName} ({report.brandHandle}) : Monthly Social Media Performance Report</span>
-          <span>Periode {report.periodLabel} · Disusun melalui Unipic Lab</span>
+          <span>Periode {report.periodLabel} · Disusun & Dianalisis oleh Tim Unipic Lab</span>
         </footer>
       </article>
     </div>

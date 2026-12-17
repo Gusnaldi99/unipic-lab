@@ -365,10 +365,10 @@ export function createEmptyClientReport(
       {
         id: 'bl-2',
         tier: 'BOTTOM',
-        label: 'BOTTOM 1 (Least Performing)',
-        title: 'Judul konten performa terendah bulan ini',
+        label: 'LEARNING 1 (Area Optimasi)',
+        title: 'Judul konten studi optimasi bulan ini',
         platformMetrics: 'IG/TikTok: Views, Engagement',
-        analysis: 'What to change: Jelaskan penyebab drop-off dan perubahan spesifik untuk konten berikutnya.',
+        analysis: 'Next iteration: Jelaskan temuan retensi/hook dan penyesuaian format spesifik untuk periode berikutnya.',
       },
     ],
     audienceDemographics: [
@@ -712,20 +712,20 @@ export function createSeaFamiliaSampleReport(brandId: string): ClientMonthlyRepo
       {
         id: 'sf-bl-4',
         tier: 'BOTTOM',
-        label: 'BOTTOM 1 (Low Hook Retention IG)',
+        label: 'LEARNING 1 (Kalibrasi Hook IG)',
         title: '"Is this real life, or am I living..." / "Scary? Maybe from the surf..."',
         platformMetrics: 'IG: 1.200 - 2.000 Views, 29 - 51 Interaksi',
         analysis:
-          'What to change: Teks sampul berbahasa Inggris terlalu abstrak bagi audiens lokal (90,4% Indonesia). Ganti dengan hook Bahasa Indonesia yang spesifik.',
+          'Next iteration: Eksperimen teks sampul berbahasa Inggris ini memvalidasi bahwa 90,4% audiens lebih responsif pada hook Bahasa Indonesia yang spesifik; bulan depan seluruh teks sampul difokuskan ke Bahasa Indonesia berbasis manfaat.',
       },
       {
         id: 'sf-bl-5',
         tier: 'BOTTOM',
-        label: 'BOTTOM 2 (Niche TikTok Reach)',
+        label: 'LEARNING 2 (Adaptasi Format TikTok)',
         title: '"Siapa nih yang ngira kalau komodo ga punya gigi?" & Talking Head TT',
         platformMetrics: 'TT: 3.243 - 3.339 Views (28 hari)',
         analysis:
-          'What to change: Format Talking Head statis kalah cepat di FYP TikTok. Sisipkan B-roll bawah air tiap 3 detik dan kata kunci pencarian pada teks sampul.',
+          'Next iteration: Format Talking Head statis di TikTok memberi sinyal untuk memisahkan gaya editing antar platform; bulan depan tim Unipic menyisipkan B-roll bawah air tiap 3 detik dan kata kunci pencarian di sampul.',
       },
     ],
     audienceDemographics: [
